@@ -1802,26 +1802,35 @@ static bh_fat32_status_t fat_set_entry(bh_fat32_t *fs,
         return BH_FAT32_ERR_CORRUPT;
     }
     value &= 0x0FFFFFFFU;
-    for (uint32_t copy = 0U; copy < fs->fat_count; copy++) {
-        uint64_t fat_start = fs->fat_start_sector +
-                            (uint64_t)copy * (uint64_t)fs->fat_size_sectors;
-        uint64_t rel_lba = fat_start + sector_index;
-        const uint8_t *buf = NULL;
-        bh_fat32_status_t st = read_sector_cached(fs, rel_lba, &buf);
-        if (st != BH_FAT32_OK) {
-            fs->degraded = true;
-            return st;
-        }
-        uint32_t old = rd32(fs->sector_buf + in_sector);
-        uint32_t nv = (old & 0xF0000000U) | value;
-        fs->sector_buf[in_sector] = (uint8_t)(nv & 0xFFU);
-        fs->sector_buf[in_sector + 1U] = (uint8_t)((nv >> 8) & 0xFFU);
-        fs->sector_buf[in_sector + 2U] = (uint8_t)((nv >> 16) & 0xFFU);
-        fs->sector_buf[in_sector + 3U] = (uint8_t)((nv >> 24) & 0xFFU);
-        st = write_sector_buf(fs, rel_lba, fs->sector_buf);
-        if (st != BH_FAT32_OK) {
-            fs->degraded = true;
-            return st;
+    /* Write mirror copies first and the active FAT last. If power is lost
+     * between copies the active view still holds the previous value, and the
+     * integrity checker reports the mirror disagreement for manual repair. */
+    for (uint32_t pass = 0U; pass < 2U; pass++) {
+        for (uint32_t copy = 0U; copy < fs->fat_count; copy++) {
+            bool is_active = (copy == fs->active_fat);
+            if ((pass == 0U && is_active) || (pass == 1U && !is_active)) {
+                continue;
+            }
+            uint64_t fat_start = fs->fat_start_sector +
+                                (uint64_t)copy * (uint64_t)fs->fat_size_sectors;
+            uint64_t rel_lba = fat_start + sector_index;
+            const uint8_t *buf = NULL;
+            bh_fat32_status_t st = read_sector_cached(fs, rel_lba, &buf);
+            if (st != BH_FAT32_OK) {
+                fs->degraded = true;
+                return st;
+            }
+            uint32_t old = rd32(fs->sector_buf + in_sector);
+            uint32_t nv = (old & 0xF0000000U) | value;
+            fs->sector_buf[in_sector] = (uint8_t)(nv & 0xFFU);
+            fs->sector_buf[in_sector + 1U] = (uint8_t)((nv >> 8) & 0xFFU);
+            fs->sector_buf[in_sector + 2U] = (uint8_t)((nv >> 16) & 0xFFU);
+            fs->sector_buf[in_sector + 3U] = (uint8_t)((nv >> 24) & 0xFFU);
+            st = write_sector_buf(fs, rel_lba, fs->sector_buf);
+            if (st != BH_FAT32_OK) {
+                fs->degraded = true;
+                return st;
+            }
         }
     }
     return BH_FAT32_OK;
@@ -1829,7 +1838,7 @@ static bh_fat32_status_t fat_set_entry(bh_fat32_t *fs,
 
 static bh_fat32_status_t write_fsinfo(bh_fat32_t *fs);
 
-static bh_fat32_status_t alloc_cluster(bh_fat32_t *fs, uint32_t *out_cluster) {
+static bh_fat32_status_t find_free_cluster(bh_fat32_t *fs, uint32_t *out_cluster) {
     if (!fs || !out_cluster) {
         return BH_FAT32_ERR_INVALID_ARGUMENT;
     }
@@ -1867,15 +1876,24 @@ static bh_fat32_status_t alloc_cluster(bh_fat32_t *fs, uint32_t *out_cluster) {
     if (found == 0U) {
         return BH_FAT32_ERR_NO_SPACE;
     }
-    st = fat_set_entry(fs, found, 0x0FFFFFFFU);
+    *out_cluster = found;
+    return BH_FAT32_OK;
+}
+
+/* Publish an already zeroed cluster as end-of-chain and update FSInfo. */
+static bh_fat32_status_t publish_allocated_cluster(bh_fat32_t *fs,
+                                                  uint32_t cluster) {
+    bh_fat32_status_t st = fat_set_entry(fs, cluster, 0x0FFFFFFFU);
     if (st != BH_FAT32_OK) {
         return st;
     }
-    if (fs->fsinfo_free_clusters > 0U) {
+    if (fs->fsinfo_free_clusters != 0xFFFFFFFFU &&
+        fs->fsinfo_free_clusters > 0U) {
         fs->fsinfo_free_clusters--;
     }
-    fs->fsinfo_next_free = found + 1U;
-    if (fs->fsinfo_next_free > fs->cluster_count + 1U) {
+    fs->fsinfo_next_free = cluster + 1U;
+    if (fs->fsinfo_next_free < 2U ||
+        fs->fsinfo_next_free > fs->cluster_count + 1U) {
         fs->fsinfo_next_free = 2U;
     }
     if (fs->fsinfo_present) {
@@ -1885,7 +1903,6 @@ static bh_fat32_status_t alloc_cluster(bh_fat32_t *fs, uint32_t *out_cluster) {
             return st;
         }
     }
-    *out_cluster = found;
     return BH_FAT32_OK;
 }
 
@@ -1940,13 +1957,19 @@ static bh_fat32_status_t ensure_cluster_at(bh_fat32_t *fs,
             return BH_FAT32_ERR_OUT_OF_RANGE;
         }
         uint32_t c = 0U;
-        bh_fat32_status_t st = alloc_cluster(fs, &c);
+        bh_fat32_status_t st = find_free_cluster(fs, &c);
         if (st != BH_FAT32_OK) {
             return st;
         }
+        /* Ordering: zero the data sector before the FAT entry is published
+         * as allocated, so a published cluster never exposes stale data. */
         st = zero_cluster(fs, c);
         if (st != BH_FAT32_OK) {
             fs->degraded = true;
+            return st;
+        }
+        st = publish_allocated_cluster(fs, c);
+        if (st != BH_FAT32_OK) {
             return st;
         }
         slot->first_cluster = c;
@@ -1954,7 +1977,11 @@ static bh_fat32_status_t ensure_cluster_at(bh_fat32_t *fs,
         return BH_FAT32_OK;
     }
     uint32_t cluster = slot->first_cluster;
+    uint32_t steps = 0U;
     for (uint32_t i = 0U; i < index; i++) {
+        if (steps++ >= fs->chain_limit) {
+            return BH_FAT32_ERR_CYCLE;
+        }
         uint32_t next = 0U;
         bool eoc = false;
         bh_fat32_status_t st = fat_next_cluster(fs, cluster, &next, &eoc);
@@ -1963,7 +1990,7 @@ static bh_fat32_status_t ensure_cluster_at(bh_fat32_t *fs,
         }
         if (eoc) {
             uint32_t nc = 0U;
-            st = alloc_cluster(fs, &nc);
+            st = find_free_cluster(fs, &nc);
             if (st != BH_FAT32_OK) {
                 return st;
             }
@@ -1972,11 +1999,13 @@ static bh_fat32_status_t ensure_cluster_at(bh_fat32_t *fs,
                 fs->degraded = true;
                 return st;
             }
-            st = fat_set_entry(fs, cluster, nc);
+            /* Ordering: new cluster zeroed, then its EOC entry published,
+             * then the previous chain link points at it. */
+            st = publish_allocated_cluster(fs, nc);
             if (st != BH_FAT32_OK) {
                 return st;
             }
-            st = fat_set_entry(fs, nc, 0x0FFFFFFFU);
+            st = fat_set_entry(fs, cluster, nc);
             if (st != BH_FAT32_OK) {
                 return st;
             }
@@ -2048,7 +2077,11 @@ static bh_fat32_status_t find_dir_slot(bh_fat32_t *fs,
                                        uint32_t *out_sector,
                                        uint32_t *out_offset) {
     uint32_t cluster = dir_cluster;
+    uint32_t steps = 0U;
     for (;;) {
+        if (steps++ >= fs->chain_limit) {
+            return BH_FAT32_ERR_CYCLE;
+        }
         uint64_t base = 0ULL;
         bh_fat32_status_t st = cluster_to_lba(fs, cluster, &base);
         if (st != BH_FAT32_OK) {
@@ -2081,7 +2114,7 @@ static bh_fat32_status_t find_dir_slot(bh_fat32_t *fs,
             continue;
         }
         uint32_t nc = 0U;
-        st = alloc_cluster(fs, &nc);
+        st = find_free_cluster(fs, &nc);
         if (st != BH_FAT32_OK) {
             return st;
         }
@@ -2090,11 +2123,12 @@ static bh_fat32_status_t find_dir_slot(bh_fat32_t *fs,
             fs->degraded = true;
             return st;
         }
-        st = fat_set_entry(fs, cluster, nc);
+        /* Ordering: zero new directory cluster, publish EOC, then link. */
+        st = publish_allocated_cluster(fs, nc);
         if (st != BH_FAT32_OK) {
             return st;
         }
-        st = fat_set_entry(fs, nc, 0x0FFFFFFFU);
+        st = fat_set_entry(fs, cluster, nc);
         if (st != BH_FAT32_OK) {
             return st;
         }
@@ -2124,21 +2158,30 @@ static bh_fat32_status_t file_write_core(bh_fat32_t *fs,
     size_t remaining = len;
     size_t written = 0U;
     uint64_t pos = offset;
+#define BH_FAT32_WRITE_RETURN(status_) do { \
+        if (written > 0U) { \
+            if (pos > (uint64_t)slot->size) { \
+                slot->size = (uint32_t)pos; \
+            } \
+            slot->dirty = true; \
+        } \
+        if (out_written) { \
+            *out_written = written; \
+        } \
+        return (status_); \
+    } while (0)
     while (remaining > 0U) {
         uint64_t cluster_index = pos / (uint64_t)fs->cluster_bytes;
         if (cluster_index > 0xFFFFFFFFULL) {
-            if (out_written) {
-                *out_written = written;
-            }
-            return BH_FAT32_ERR_OVERFLOW;
+            BH_FAT32_WRITE_RETURN(BH_FAT32_ERR_OVERFLOW);
+        }
+        if (cluster_index >= (uint64_t)fs->chain_limit) {
+            BH_FAT32_WRITE_RETURN(BH_FAT32_ERR_BAD_CHAIN);
         }
         uint32_t cluster = 0U;
         bh_fat32_status_t st = ensure_cluster_at(fs, slot, (uint32_t)cluster_index, &cluster);
         if (st != BH_FAT32_OK) {
-            if (out_written) {
-                *out_written = written;
-            }
-            return st;
+            BH_FAT32_WRITE_RETURN(st);
         }
         size_t in_cluster = (size_t)(pos % (uint64_t)fs->cluster_bytes);
         size_t sector_remain = (size_t)fs->bytes_per_sector - (in_cluster % (size_t)fs->bytes_per_sector);
@@ -2151,19 +2194,13 @@ static bh_fat32_status_t file_write_core(bh_fat32_t *fs,
             chunk = cluster_remain;
         }
         if (chunk == 0U) {
-            if (out_written) {
-                *out_written = written;
-            }
-            return BH_FAT32_ERR_IO;
+            BH_FAT32_WRITE_RETURN(BH_FAT32_ERR_IO);
         }
         uint32_t sector_in_cluster = (uint32_t)(in_cluster / (size_t)fs->bytes_per_sector);
         uint64_t base = 0ULL;
         st = cluster_to_lba(fs, cluster, &base);
         if (st != BH_FAT32_OK) {
-            if (out_written) {
-                *out_written = written;
-            }
-            return st;
+            BH_FAT32_WRITE_RETURN(st);
         }
         uint64_t lba = base + (uint64_t)sector_in_cluster;
         uint32_t in_sector_offset = (uint32_t)(in_cluster % (size_t)fs->bytes_per_sector);
@@ -2173,25 +2210,20 @@ static bh_fat32_status_t file_write_core(bh_fat32_t *fs,
             const uint8_t *rbuf = NULL;
             st = read_sector_cached(fs, lba, &rbuf);
             if (st != BH_FAT32_OK) {
-                if (out_written) {
-                    *out_written = written;
-                }
-                return st;
+                BH_FAT32_WRITE_RETURN(st);
             }
             memcpy(fs->sector_buf + in_sector_offset, src, chunk);
             st = write_sector_buf(fs, lba, fs->sector_buf);
         }
         if (st != BH_FAT32_OK) {
-            if (out_written) {
-                *out_written = written;
-            }
-            return st;
+            BH_FAT32_WRITE_RETURN(st);
         }
         src += chunk;
         pos += chunk;
         remaining -= chunk;
         written += chunk;
     }
+#undef BH_FAT32_WRITE_RETURN
     if (pos > slot->size) {
         slot->size = (uint32_t)pos;
     }
@@ -2277,6 +2309,16 @@ bh_fat32_status_t bh_fat32_create_file(bh_fat32_t *fs,
     if (st != BH_FAT32_OK) {
         return st;
     }
+    bh_fat32_file_t *slot = NULL;
+    for (uint32_t i = 0U; i < BH_FAT32_MAX_OPEN_FILES; i++) {
+        if (!fs->files[i].in_use) {
+            slot = &fs->files[i];
+            break;
+        }
+    }
+    if (!slot) {
+        return BH_FAT32_ERR_LIMIT_EXCEEDED;
+    }
     uint32_t sector = 0U;
     uint32_t offset = 0U;
     st = find_dir_slot(fs, parent_cluster, &sector, &offset);
@@ -2298,16 +2340,6 @@ bh_fat32_status_t bh_fat32_create_file(bh_fat32_t *fs,
     if (st != BH_FAT32_OK) {
         fs->degraded = true;
         return st;
-    }
-    bh_fat32_file_t *slot = NULL;
-    for (uint32_t i = 0U; i < BH_FAT32_MAX_OPEN_FILES; i++) {
-        if (!fs->files[i].in_use) {
-            slot = &fs->files[i];
-            break;
-        }
-    }
-    if (!slot) {
-        return BH_FAT32_ERR_LIMIT_EXCEEDED;
     }
     memset(slot, 0, sizeof(*slot));
     slot->in_use = true;
@@ -2417,6 +2449,12 @@ bh_fat32_status_t bh_fat32_sync(bh_fat32_t *fs, bh_fat32_file_t *file) {
     if (!slot->has_entry_loc) {
         slot->dirty = false;
         return BH_FAT32_OK;
+    }
+    /* Ordering: persist data sectors and FAT chain publications before the
+     * directory entry advertises the new cluster chain and file size. */
+    st = bh_fat32_flush_volume(fs);
+    if (st != BH_FAT32_OK) {
+        return st;
     }
     uint64_t lba = slot->entry_sector;
     const uint8_t *buf = NULL;

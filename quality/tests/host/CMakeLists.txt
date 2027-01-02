@@ -1073,6 +1073,42 @@ add_dependencies(test_fat32 fat32_reference_fixtures)
 add_test(NAME host_test_fat32 COMMAND test_fat32 ${BH_FAT32_REF_DIR})
 set_tests_properties(host_test_fat32 PROPERTIES LABELS "storage;fat32;filesystem")
 
+# BH-FS-P0-004C FAT32 integrity checker, recovery assessment and power-loss
+# qualification host tests.
+add_executable(test_fat32_check
+    ${CMAKE_SOURCE_DIR}/quality/tests/host/test_fat32_check.c
+    ${CMAKE_SOURCE_DIR}/quality/tests/host/fat32_power_sim.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/fs/fat32/fat32_check.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/fs/fat32/fat32.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/volume/volume.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/partition/partition.c
+)
+target_include_directories(test_fat32_check PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/quality/tests/host
+)
+target_compile_options(test_fat32_check PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+add_test(NAME host_test_fat32_check COMMAND test_fat32_check)
+set_tests_properties(host_test_fat32_check PROPERTIES LABELS "storage;fat32;integrity;powerloss")
+
+add_executable(test_fat32_crash
+    ${CMAKE_SOURCE_DIR}/quality/tests/host/test_fat32_crash.c
+    ${CMAKE_SOURCE_DIR}/quality/tests/host/fat32_power_sim.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/fs/fat32/fat32_check.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/fs/fat32/fat32.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/volume/volume.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/partition/partition.c
+)
+target_include_directories(test_fat32_crash PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/quality/tests/host
+)
+target_compile_definitions(test_fat32_crash PRIVATE
+    BH_STORAGE_ENABLE_FAT32_WRITE=1 BH_FAT32_ENABLE_WRITE=1)
+target_compile_options(test_fat32_crash PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+add_test(NAME host_test_fat32_crash COMMAND test_fat32_crash)
+set_tests_properties(host_test_fat32_crash PROPERTIES LABELS "storage;fat32;powerloss;crash")
+
 # BH-STORAGE-P0-007A portable SD protocol, adapter and virtual card host tests.
 add_custom_target(sd_reference_fixtures
     COMMAND ${Python3_EXECUTABLE}
