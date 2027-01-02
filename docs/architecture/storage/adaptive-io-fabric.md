@@ -103,6 +103,6 @@ typedef struct block_driver_ops {
 - **Memblk Reference Driver:** `Baseline`
 - **I/O Profile Build Policy:** `Baseline`
 - **VirtIO Block Path:** `Scaffold` (returns explicit `NOT_SUPPORTED` error)
-- **NVMe Path:** `Scaffold` (returns explicit `NOT_SUPPORTED` error)
+- **NVMe Path:** `Foundation` — portable command/queue/namespace/block engine verified on host with a deterministic simulator; native PCI/MMIO/DMA binding not yet implemented (see `nvme-command-queue-engine.md`).
 - **SDHOST Path:** `Scaffold` (returns explicit `NOT_SUPPORTED` error)
 - **Filesystem Decoupling:** `Partial`
