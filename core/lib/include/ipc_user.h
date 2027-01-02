@@ -3,6 +3,7 @@ long bh_syscall(long sysno, long arg1, long arg2, long arg3, long arg4, long arg
 #ifndef BHARAT_USER_IPC_H
 #define BHARAT_USER_IPC_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include <bharat/uapi/syscall_nr.h>
@@ -28,6 +29,26 @@ static inline long ipc_endpoint_close(uint32_t cap) {
         .arg1 = 0,
     };
     return bh_syscall(SYSCALL_CAPABILITY_INVOKE, (long)(uintptr_t)&args, 0, 0, 0, 0, 0);
+}
+
+/* Whether a capability that the program was given names the same live object as its own one, an
+ * endpoint or a process, and has all these rights. Every failure is a no. It is true for this
+ * moment only: whoever keeps a record keeps the capability and asks again. */
+static inline bool ipc_same_object(uint32_t own_cap, uint32_t presented_cap, uint64_t rights) {
+    if (!own_cap || !presented_cap) return false;
+    const bh_cap_same_object_t request = {
+        .version = BH_CAP_SAME_OBJECT_VERSION,
+        .struct_size = sizeof(request),
+        .presented_cap = presented_cap,
+        .required_rights = rights,
+    };
+    bharat_sys_cap_invoke_args_t args = {
+        .cap_id = own_cap,
+        .opcode = BH_CAP_OP_SAME_OBJECT,
+        .arg0 = (uint64_t)(uintptr_t)&request,
+        .arg1 = 0,
+    };
+    return bh_syscall(SYSCALL_CAPABILITY_INVOKE, (long)(uintptr_t)&args, 0, 0, 0, 0, 0) == 0;
 }
 
 static inline long ipc_endpoint_send_ex(uint32_t send_cap,

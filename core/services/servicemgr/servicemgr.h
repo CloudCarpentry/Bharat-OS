@@ -73,7 +73,6 @@ typedef struct {
     uint32_t executable_id;
     uint32_t priority;
     uint64_t boot_session_id;
-    uint64_t incarnation_id;
 } bh_service_launch_spec_t;
 
 typedef struct {
@@ -113,6 +112,7 @@ typedef struct {
     const bh_service_launcher_ops_t *launcher;
     const bh_servicemgr_clock_ops_t *clock;
     const bh_service_registry_ops_t *registry;
+    uint32_t launch_event_cap; /* see servicemgr_authorize(). 0: nobody is allowed anything */
 } bh_servicemgr_dependencies_t;
 
 typedef struct {
@@ -149,17 +149,19 @@ int32_t servicemgr_handle_register(const sm_req_register_t *req, sm_resp_registe
 int32_t servicemgr_handle_start(const sm_req_start_t *req, sm_resp_start_t *resp);
 int32_t servicemgr_handle_stop(const sm_req_stop_t *req, sm_resp_stop_t *resp);
 int32_t servicemgr_handle_query(const sm_req_query_t *req, sm_resp_query_t *resp);
-/* Internal handlers: authenticated_pid must come from trusted transport, never
- * the request. Current IPC transport cannot supply it, so RPC fails closed. */
+/* The envelope is from the kernel: who sent this, from which start of the service, in which boot.
+ * The request only repeats it. */
 int32_t servicemgr_handle_health_update(const sm_req_health_update_t *req,
                                        sm_resp_health_update_t *resp,
-                                       uint64_t authenticated_pid);
+                                       const bh_ipc_receive_envelope_v1_t *envelope);
 int32_t servicemgr_stage_begin(const sm_handoff_begin_t *req);
 int32_t servicemgr_stage_service(const sm_handoff_service_t *req);
 int32_t servicemgr_stage_commit(const sm_handoff_commit_t *req);
 
 void servicemgr_check_health(uint64_t current_ticks);
-int32_t servicemgr_authorize(uint32_t opcode, const void *req, bharat_cap_handle_t caller_cap);
+/* Everything except a health report is for the launcher of this service. Only that has a capability
+ * to RECEIVE what the service reports about its start, so the caller sends this one along. */
+int32_t servicemgr_authorize(uint32_t opcode, bharat_cap_handle_t caller_cap);
 
 // Global servicemgr instance accessor (for production)
 bh_servicemgr_t *servicemgr_get_instance(void);

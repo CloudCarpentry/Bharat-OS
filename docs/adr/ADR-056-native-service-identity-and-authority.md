@@ -25,6 +25,7 @@ the immediate sender process and describes transferred capability type and
 rights, but it does not expose a capability object ID, scope, generation, or
 revocation status. Existing user-space authority resolvers accept incomplete
 metadata, while the generic validator has no production resolver by default.
+(This describes the state before the decision.)
 
 The result is that service startup, capability authorization, endpoint
 discovery, and service restart cannot yet be joined into a complete production
@@ -33,8 +34,9 @@ appropriate place to invent a CAN-specific authority mechanism.
 
 Two designs were compared. Design B was approved on 2026-12-31 with the four
 additions below. The identity part and the yes/no operation are implemented, see
-[What the kernel provides](#what-the-kernel-provides). The real checks in the
-services and the native qualification are not.
+[What the kernel provides](#what-the-kernel-provides), and so are the checks in
+`namesvc`, `process_manager` and `servicemgr`, see
+[What the services check](#what-the-services-check). The native qualification is not.
 
 ## Decision
 
@@ -79,8 +81,8 @@ the operation that consumes authority.
    nothing else. See [The same-object check](#the-same-object-check).
 3. **Fast paths follow one rule**, see below.
 4. **The permissive resolvers go.** `namesvc`, `process_manager` and `servicemgr`
-   accept any handle that is not invalid. Each loses its resolver in the change
-   that gives it a real check.
+   accepted any handle that was not invalid. They lost their resolvers in the change
+   that gave them real checks.
 
 ### Fast paths
 
@@ -210,13 +212,38 @@ address, so object identities that may be disclosed would have to be added.
   buffer transport if one is completed; the BH-NET-RUNTIME-001A transport
   sketch is not a production shared-buffer adapter.
 
+## What the services check
+
+| Service | Request | Who may do it | What the service keeps |
+|---|---|---|---|
+| `namesvc` | Register a name | A program that was started as a service, with a capability to a live endpoint that can be sent to. A name belongs to one start of a service, for all its versions, until its endpoint is gone | The capability to the endpoint, and the process object ID of the sender |
+| | Unregister a name | The same start of the service, with a capability to the endpoint that it registered. To anybody else the name looks unknown | |
+| | Look a name up | Everybody. The service asks the kernel each time whether the endpoint still exists, and forgets the name if not | |
+| `process_manager` | Start a program | Who holds a capability to its endpoint | The process capability, and the process object ID of the sender |
+| | Query, end, wait for or reap a program | The process that started it. To anybody else the program looks unknown | |
+| | Operations of the old interface | Nobody. They named a program by a number that any client could send | |
+| `servicemgr` | Everything but health | Who can receive from the endpoint that `servicemgr` reports its start to, which is the launcher | Its own capability to that endpoint |
+| | Report health | The process that runs the service, in this boot and with the incarnation that the record has | The process object ID that the launcher gave |
+
+The checks use the yes/no operation and the identity that the kernel writes in the
+envelope. None of them keeps an answer for later. A capability that arrives with a
+request is closed after it, unless a new record holds it.
+
+Two limits remain:
+
+- `namesvc` knows that the sender is a service, but not which one, because the
+  envelope has no service ID. A service can take a name that nobody has yet.
+- `servicemgr` cannot start or stop programs itself, because nobody gives it a
+  capability to `process_manager`. init starts the services.
+
+Changing either one needs an interface that has to be reviewed first.
+
 ## Required kernel and service changes
 
 The kernel binds the boot session, the service ID and the incarnation to the
 process that it starts, and init hands over that incarnation instead of its own
-count of attempts. The services do not compare it yet. The current bootstrap
-capability probe is process-owner-local and is not a cross-service authority
-query.
+count of attempts. The current bootstrap capability probe is process-owner-local
+and is not a cross-service authority query.
 
 The implementation must define rollback and restart behavior: stale
 incarnations must not be accepted, old endpoint capabilities must stop working
@@ -249,10 +276,8 @@ change another contributor's shared interfaces.
   handle that it closed or that fails a check, and not keep it for later. An old
   handle can only name another capability of the same service, never one of
   another program.
-- Until they are replaced, the current permissive service
-  resolvers are blockers, not production adapters; native CAN registration,
-  controller binding, authenticated frame exchange, and unauthorized-client
-  rejection remain unqualified.
+- Native CAN registration, controller binding, authenticated frame exchange, and
+  unauthorized-client rejection remain unqualified.
 - Host mocks may validate denial and service policy, but cannot establish
   native IPC or production capability correctness.
 - There is no hard-real-time, hardware, or automotive-safety qualification in

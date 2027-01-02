@@ -165,19 +165,22 @@ Generated review report:
 Current baseline observations from the repository at this revision:
 
 - All five foundational services are inventoried with their dispatch operations.
-- `namesvc_authorize` and `vm_manager_authorize` exist but are not referenced by
-  the production dispatch path (`AUTHORIZATION_DESCRIPTOR_NOT_IN_DISPATCH_PATH`
-  / `UNUSED_AUTHORIZATION_FUNCTION` findings).
+- `vm_manager_authorize` exists but is not referenced by the production dispatch
+  path (`AUTHORIZATION_DESCRIPTOR_NOT_IN_DISPATCH_PATH` /
+  `UNUSED_AUTHORIZATION_FUNCTION` findings).
+- `namesvc` and `servicemgr` let the kernel compare capabilities
+  (`ipc_same_object`, see ADR-056). The tool counts this call as evidence for the
+  object type, the rights that the call names, and liveness.
+- `process_manager` still credits its legacy `PM_OP_*` operations with a check.
+  That check has no resolver any more, so it refuses all of them. The
+  `BH_PM_OP_*_V1` operations compare the kernel-stamped sender with the owner of the
+  record, which the tool does not recognise as a capability check.
 - `devmgr` dispatch authorization goes through an indirect `g_authority_ops`
   callback with a `default_authorize` fallback; this is reported for manual
   review rather than treated as complete static proof.
 - Indirect handler dispatch in other discovered services (for example netmgr
   style descriptor dispatch) is recorded explicitly as unsupported and
   `REVIEW_REQUIRED`.
-- The repository does not currently contain
-  `docs/adr/ADR-056-native-service-identity-and-authority.md` or
-  `docs/reviews/BH-SVC-AUTH-001A.md`; these referenced documents were absent at
-  scan time and are recorded as a repository documentation discrepancy.
 - `interface/contracts/ipc_authorization_policy.yaml` is not present; no
   documented public-operation exemptions are claimed.
 

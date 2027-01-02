@@ -357,6 +357,22 @@ class IpcAuthorizationCoverageTests(unittest.TestCase):
         self.assertEqual(op["evidence"]["capability_type_requirements"]["status"], "EVIDENCE_FOUND")
         self.assertIn("BHARAT_CAP_OBJ_SERVICE", op["evidence"]["capability_type_requirements"]["details"])
 
+    # The kernel's comparison of two capabilities, in a helper
+    def test_15b_kernel_object_check(self) -> None:
+        self.base_read_fixture(helpers="""
+static bool demo_same(uint32_t presented) {
+    return ipc_same_object(g_own_cap, presented, BH_CAP_RIGHT_ENDPOINT_SEND);
+}
+int demo_authorize(const bh_ipc_envelope_t *env) {
+    return demo_same(env->request_cap) ? 0 : -1;
+}
+""")
+        op = self.op("DEMO_OP_READ")
+        evidence = op["evidence"]
+        self.assertIn("ipc_same_object", [c["call"] for c in op["authorization_call_evidence"]])
+        self.assertIn("BH_CAP_RIGHT_ENDPOINT_SEND", evidence["required_rights"]["details"])
+        self.assertIn("ipc_same_object", evidence["capability_type_requirements"]["details"])
+
     # 16. Missing ownership evidence
     def test_16_missing_ownership_evidence(self) -> None:
         self.base_read_fixture()
@@ -623,7 +639,9 @@ class IpcAuthorizationCoverageTests(unittest.TestCase):
             for op in service["operations"]:
                 self.assertNotIn(op["authorization_status"], {"VERIFIED_SECURE", "SECURE", "VERIFIED"})
         namesvc = next(s for s in report["services"] if s["service"] == "namesvc")
-        self.assertIn("namesvc_authorize", [u["function"] for u in namesvc["unused_authorization_functions"]])
+        self.assertEqual(namesvc["unused_authorization_functions"], [])
+        register = next(o for o in namesvc["operations"] if o["operation_symbol"] == "BHARAT_NAMESVC_OP_REGISTER")
+        self.assertIn("ipc_same_object", [c["call"] for c in register["authorization_call_evidence"]])
         devmgr = next(s for s in report["services"] if s["service"] == "devmgr")
         self.assertTrue(all(o["authorization_status"] != "VERIFIED_SECURE" for o in devmgr["operations"]))
         self.assertEqual(report["summary"]["guest_execution_evidence"], "NOT_RUN")

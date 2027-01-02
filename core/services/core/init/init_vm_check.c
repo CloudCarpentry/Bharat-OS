@@ -12,6 +12,7 @@
 #include <libc_check.h>
 #include <service_identity_check.h>
 #include <thread_check.h>
+#include <bharat/namesvc/client.h>
 #include <ipc_user.h>
 #if defined(BHARAT_RESPONSE_BENCHMARK)
 #include "response_bench.h"
@@ -165,9 +166,18 @@ static void report(const char *failed, const char *passed) {
     bharat_runtime_log("\n");
 }
 
+/* init is no service, so it gets no name, whatever capability it has */
+static bool name_is_refused(void) {
+    uint32_t send = 0, receive = 0;
+    if (ipc_endpoint_create(&send, &receive) != 0) return false;
+    const bool refused = namesvc_register("init", 0U, send, 1U, 0U) == BHARAT_IPC_STATUS_ERR_PERM;
+    return ipc_endpoint_close(send) == 0 && ipc_endpoint_close(receive) == 0 && refused;
+}
+
 void init_check_vm_manager(void) {
     bh_vm_client_t client;
     const char *failed = bh_vm_client_open(&client) == 0 ? NULL : "OPEN";
+    if (!failed && !name_is_refused()) failed = "NAME_WITHOUT_SERVICE";
     /* Often enough to run out of capabilities or memory if a round leaves any behind */
     for (uint32_t round = 0; round < CHECK_ROUNDS && !failed; ++round) {
         failed = check_space(&client);

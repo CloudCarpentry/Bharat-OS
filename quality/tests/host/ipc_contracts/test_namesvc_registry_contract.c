@@ -4,48 +4,31 @@
 #include <ipc_dispatch.h>
 #include <registry.h>
 #include <service_manifest.h>
-#include <bharat/cap/cap_validate.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 
-bool bharat_cap_is_valid(bharat_cap_handle_t cap) { return cap != BHARAT_CAP_INVALID_HANDLE; }
+#include "../mock_same_object.h"
 
-// Simple mock for capability validation
-bharat_cap_status_t bharat_cap_validate(
-    bharat_cap_handle_t handle,
-    bharat_cap_object_type_t expected_object_type,
-    uint64_t expected_object_id,
-    uint64_t required_rights,
-    const bharat_cap_scope_t *required_scope,
-    bharat_cap_validation_result_t *out_result)
-{
-    (void)expected_object_type;
-    (void)expected_object_id;
-    (void)required_rights;
-    (void)required_scope;
-
-    if (out_result) {
-        out_result->allowed = true;
-        out_result->status = BHARAT_CAP_OK;
-        out_result->descriptor.owner_principal_id = handle;
-    }
-    return BHARAT_CAP_OK;
+long bh_syscall(long nr, long a1, long a2, long a3, long a4, long a5, long a6) {
+    (void)nr; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6;
+    return mock_invoke((const void *)(uintptr_t)a1);
 }
 
 void test_namesvc_registry() {
     namesvc_registry_init();
+    for (uint32_t i = 10U; i <= 12U; ++i) mock_cap(i, i, BH_CAP_RIGHT_ENDPOINT_SEND);
 
     // Register
-    int result = namesvc_registry_add("com.bharat.net", 0, 1, 0, 10);
+    int result = namesvc_registry_add("com.bharat.net", 0, 1, 0, 10, 1);
     assert(result == NAMESVC_STATUS_OK);
 
     // Duplicate incompatible registration (same exact version)
-    result = namesvc_registry_add("com.bharat.net", 0, 1, 0, 11);
+    result = namesvc_registry_add("com.bharat.net", 0, 1, 0, 11, 1);
     assert(result == NAMESVC_STATUS_ERR_EXISTS);
 
     // Register newer version
-    result = namesvc_registry_add("com.bharat.net", 0, 2, 0, 12);
+    result = namesvc_registry_add("com.bharat.net", 0, 2, 0, 12, 1);
     assert(result == NAMESVC_STATUS_OK);
 
     bharat_cap_handle_t endpoint;
@@ -63,7 +46,7 @@ void test_namesvc_registry() {
     assert(endpoint == 12); // Got v2
 
     // Remove version 1
-    result = namesvc_registry_remove("com.bharat.net", 10);
+    result = namesvc_registry_remove("com.bharat.net", 10, 1);
     assert(result == NAMESVC_STATUS_OK);
 
     // Exact lookup v1 should now fail

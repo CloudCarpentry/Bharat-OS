@@ -4,7 +4,6 @@
 #include <bharat/syscalls.h>
 #include <bharat/runtime/freestanding_string.h>
 #include <bharat/ipc/ipc.h>
-#include <bharat/cap/cap_validate.h>
 #include <bharat/uapi/services/bootstrap.h>
 #include <bharat/uapi/capability/rights.h>
 #include "src/registry.h"
@@ -28,38 +27,6 @@ BHARAT_REGISTER_COMPONENT(
     BHARAT_BUILD_TIME_UTC
 );
 
-static bh_ipc_receive_envelope_v1_t g_current_env;
-
-static bharat_cap_status_t namesvc_envelope_resolver(
-    bharat_cap_handle_t handle,
-    bharat_cap_object_type_t expected_object_type,
-    uint64_t expected_object_id,
-    uint64_t required_rights,
-    const bharat_cap_scope_t *required_scope,
-    bharat_cap_validation_result_t *out_result)
-{
-    (void)expected_object_type;
-    (void)expected_object_id;
-    (void)required_rights;
-    (void)required_scope;
-    if (out_result) {
-        memset(out_result, 0, sizeof(*out_result));
-    }
-    if (!bharat_cap_is_valid(handle)) {
-        if (out_result) out_result->status = BHARAT_CAP_INVALID;
-        return BHARAT_CAP_INVALID;
-    }
-    if (out_result) {
-        out_result->allowed = true;
-        out_result->status = BHARAT_CAP_OK;
-        out_result->descriptor.owner_principal_id =
-            (g_current_env.authority_cap == handle && g_current_env.sender_pid != 0U)
-                ? g_current_env.sender_pid
-                : (uint64_t)handle;
-    }
-    return BHARAT_CAP_OK;
-}
-
 static bharat_status_t namesvc_run(void) {
     // namesvc uses a minimal bootstrap instead of full bharat_runtime_init()
     // to avoid circular dependencies with services it provides.
@@ -77,7 +44,6 @@ static bharat_status_t namesvc_run(void) {
      * Never manufacture a well-known integer handle or alias a parent CSpace. */
     bharat_runtime_log("BOOTAUTH:NAMESVC_BINDING_OK\n");
 
-    bharat_cap_register_authority_resolver(namesvc_envelope_resolver);
     namesvc_registry_init();
     if (bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_BOUND, 0) != 0 ||
         bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_READY, 0) != 0) return BHARAT_STATUS_ERR_NOT_FOUND;
@@ -87,31 +53,32 @@ static bharat_status_t namesvc_run(void) {
     namesvc_ipc_req_t req;
     namesvc_ipc_res_t res;
     bharat_ipc_answer_t answer = {0};
+    bh_ipc_receive_envelope_v1_t env;
 
     while (1) {
         memset(&hdr, 0, sizeof(hdr));
         memset(&req, 0, sizeof(req));
-        memset(&g_current_env, 0, sizeof(g_current_env));
+        memset(&env, 0, sizeof(env));
 
         int ret = bharat_ipc_answer_and_recv(&answer, my_endpoint, &hdr, &req, sizeof(req),
-                                             UINT64_MAX, &g_current_env);
+                                             UINT64_MAX, &env);
         answer = (bharat_ipc_answer_t){0};
 
         if (ret == BHARAT_IPC_STATUS_OK) {
             memset(&res, 0, sizeof(res));
-            /* Populate capability_transfer exclusively from kernel-verified authority_cap.
-             * Never use env.reply_send_cap as authority. */
-            hdr.capability_transfer = g_current_env.authority_cap;
-            namesvc_ipc_handle_request(&hdr, &req, &res);
+            /* Only what the kernel says about the sender and its capability counts, and
+             * env.reply_send_cap is never authority. */
+            hdr.capability_transfer = env.authority_cap;
+            namesvc_ipc_handle_request(&hdr, &req, &res, namesvc_registrant(&env));
 
-            if ((req.opcode == BHARAT_NAMESVC_OP_REGISTER || req.opcode == BHARAT_NAMESVC_OP_UNREGISTER) &&
-                res.status != BHARAT_IPC_STATUS_OK &&
-                bharat_cap_is_valid(g_current_env.authority_cap)) {
-                (void)bharat_ipc_endpoint_close(g_current_env.authority_cap);
+            /* The registry keeps the capability of a name that it accepted, and no other one */
+            if (bharat_cap_is_valid(env.authority_cap) &&
+                (hdr.opcode != BHARAT_NAMESVC_OP_REGISTER || res.status != BHARAT_IPC_STATUS_OK)) {
+                (void)bharat_ipc_endpoint_close(env.authority_cap);
             }
 
             /* Sent when this waits for the next request */
-            answer.reply_cap = g_current_env.reply_send_cap;
+            answer.reply_cap = env.reply_send_cap;
             answer.payload = &res;
             answer.header.header_version = BHARAT_IPC_HEADER_VERSION_V1;
             answer.header.message_id = hdr.message_id;

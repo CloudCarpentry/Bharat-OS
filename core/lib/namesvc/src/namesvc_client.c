@@ -51,6 +51,25 @@ int namesvc_register(const char *name,
     return res.status;
 }
 
+int namesvc_unregister(const char *name, bharat_ipc_endpoint_t endpoint) {
+    if (!name) return NAMESVC_STATUS_ERR_INVAL;
+
+    const bharat_ipc_msg_header_t req_hdr = {
+        .header_version = BHARAT_IPC_HEADER_VERSION_V1,
+        .service_id = BHARAT_SERVICE_NAMESVC,
+        .opcode = BHARAT_NAMESVC_OP_UNREGISTER,
+        .payload_size = sizeof(namesvc_ipc_req_t),
+        .capability_transfer = endpoint
+    };
+    namesvc_ipc_req_t req = {.opcode = BHARAT_NAMESVC_OP_UNREGISTER};
+    strncpy(req.u.unreg.service_name, name, NAMESVC_MAX_NAME_LEN - 1);
+
+    bharat_ipc_msg_header_t res_hdr = {0};
+    namesvc_ipc_res_t res = {0};
+    int ret = bharat_ipc_call(get_namesvc_ep(), &req_hdr, &req, &res_hdr, &res, sizeof(res));
+    return ret != BHARAT_IPC_STATUS_OK ? ret : res.status;
+}
+
 int namesvc_lookup(const char *name,
                    bharat_service_id_t *out_service_id,
                    bharat_ipc_endpoint_t *out_endpoint,
