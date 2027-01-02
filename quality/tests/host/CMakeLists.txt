@@ -548,6 +548,47 @@ target_include_directories(bench_gfx PRIVATE
 )
 target_compile_options(bench_gfx PRIVATE -Wall -Wextra -D_GNU_SOURCE)
 
+# BH-MEDIA-P1-002B camera frame processing host tests
+foreach(cam_test test_camera_frame test_camera_yuv test_camera_tensor test_camera_queue test_camera_demo)
+    add_executable(${cam_test}
+        ${CMAKE_SOURCE_DIR}/quality/tests/host/camera/${cam_test}.c
+        ${CMAKE_SOURCE_DIR}/core/lib/camera/camera.c
+        ${CMAKE_SOURCE_DIR}/core/lib/gfx/composite.c
+        ${CMAKE_SOURCE_DIR}/core/lib/gfx/blit.c
+        ${CMAKE_SOURCE_DIR}/core/lib/gfx/damage.c
+        ${CMAKE_SOURCE_DIR}/core/lib/image/image.c
+        ${CMAKE_SOURCE_DIR}/core/lib/image/jpeg.c
+        ${CMAKE_SOURCE_DIR}/core/lib/deflate/deflate.c
+    )
+    target_include_directories(${cam_test} PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/lib/camera
+        ${CMAKE_SOURCE_DIR}/core/lib/image
+        ${CMAKE_SOURCE_DIR}/core/lib/gfx
+        ${CMAKE_SOURCE_DIR}/core/lib/deflate
+    )
+    target_compile_options(${cam_test} PRIVATE -Wall -Wextra -D_GNU_SOURCE)
+    add_test(NAME host_${cam_test} COMMAND ${cam_test})
+    set_tests_properties(host_${cam_test} PROPERTIES LABELS "camera;media" WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+endforeach()
+
+add_executable(bench_camera
+    ${CMAKE_SOURCE_DIR}/quality/tests/host/camera/bench_camera.c
+    ${CMAKE_SOURCE_DIR}/core/lib/camera/camera.c
+    ${CMAKE_SOURCE_DIR}/core/lib/gfx/composite.c
+    ${CMAKE_SOURCE_DIR}/core/lib/gfx/blit.c
+    ${CMAKE_SOURCE_DIR}/core/lib/gfx/damage.c
+    ${CMAKE_SOURCE_DIR}/core/lib/image/image.c
+    ${CMAKE_SOURCE_DIR}/core/lib/image/jpeg.c
+    ${CMAKE_SOURCE_DIR}/core/lib/deflate/deflate.c
+)
+target_include_directories(bench_camera PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/lib/camera
+    ${CMAKE_SOURCE_DIR}/core/lib/image
+    ${CMAKE_SOURCE_DIR}/core/lib/gfx
+    ${CMAKE_SOURCE_DIR}/core/lib/deflate
+)
+target_compile_options(bench_camera PRIVATE -Wall -Wextra -D_GNU_SOURCE)
+
 add_executable(host_test_edid test_edid.c ${CMAKE_SOURCE_DIR}/core/kernel/src/display/edid.c)
 target_include_directories(host_test_edid PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/include)
 add_test(NAME host_test_edid COMMAND host_test_edid)
