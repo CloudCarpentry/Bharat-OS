@@ -20,6 +20,27 @@ target_include_directories(bharat_media_player PUBLIC
 )
 target_link_libraries(bharat_media_player PUBLIC bharat_freestanding)
 
+# BH-MEDIA-P1-003A portable PCM/WAV audio foundation.
+option(BHARAT_AUDIO_ENABLE_MIX "Build fixed-point PCM mixing" ON)
+option(BHARAT_AUDIO_ENABLE_RESAMPLE "Build linear PCM sample-rate conversion" ON)
+
+add_library(bharat_audio STATIC
+    audio/bh_pcm.c
+    audio/bh_wav.c
+    audio/bh_audio_sink.c
+    audio/bh_audio_playback.c
+)
+target_include_directories(bharat_audio PUBLIC
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+)
+target_link_libraries(bharat_audio PUBLIC bharat_freestanding)
+if(NOT BHARAT_AUDIO_ENABLE_MIX)
+    target_compile_definitions(bharat_audio PUBLIC BH_AUDIO_ENABLE_MIX=0)
+endif()
+if(NOT BHARAT_AUDIO_ENABLE_RESAMPLE)
+    target_compile_definitions(bharat_audio PUBLIC BH_AUDIO_ENABLE_RESAMPLE=0)
+endif()
+
 if(BHARAT_BUILD_HEADLESS_COMPOSITOR)
     add_library(bharat_headless_compositor STATIC
         compositor/backends/headless/headless_backend.c
