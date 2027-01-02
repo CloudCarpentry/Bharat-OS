@@ -511,6 +511,43 @@ target_compile_options(test_image_jpeg_disabled PRIVATE -Wall -Wextra)
 add_test(NAME host_test_image_jpeg_disabled COMMAND test_image_jpeg_disabled)
 set_tests_properties(host_test_image_jpeg_disabled PROPERTIES LABELS "image;media" WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
+# BH-MEDIA-P1-001D portable graphics engine host tests
+foreach(gfx_test test_gfx_composite test_gfx_blit test_gfx_damage test_gfx_demo test_gfx_fuzz)
+    add_executable(${gfx_test}
+        ${CMAKE_SOURCE_DIR}/quality/tests/host/gfx/${gfx_test}.c
+        ${CMAKE_SOURCE_DIR}/core/lib/gfx/composite.c
+        ${CMAKE_SOURCE_DIR}/core/lib/gfx/blit.c
+        ${CMAKE_SOURCE_DIR}/core/lib/gfx/damage.c
+        ${CMAKE_SOURCE_DIR}/core/lib/image/image.c
+        ${CMAKE_SOURCE_DIR}/core/lib/image/jpeg.c
+        ${CMAKE_SOURCE_DIR}/core/lib/deflate/deflate.c
+    )
+    target_include_directories(${gfx_test} PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/lib/image
+        ${CMAKE_SOURCE_DIR}/core/lib/gfx
+        ${CMAKE_SOURCE_DIR}/core/lib/deflate
+    )
+    target_compile_options(${gfx_test} PRIVATE -Wall -Wextra)
+    add_test(NAME host_${gfx_test} COMMAND ${gfx_test})
+    set_tests_properties(host_${gfx_test} PROPERTIES LABELS "gfx;media" WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+endforeach()
+
+add_executable(bench_gfx
+    ${CMAKE_SOURCE_DIR}/quality/tests/host/gfx/bench_gfx.c
+    ${CMAKE_SOURCE_DIR}/core/lib/gfx/composite.c
+    ${CMAKE_SOURCE_DIR}/core/lib/gfx/blit.c
+    ${CMAKE_SOURCE_DIR}/core/lib/gfx/damage.c
+    ${CMAKE_SOURCE_DIR}/core/lib/image/image.c
+    ${CMAKE_SOURCE_DIR}/core/lib/image/jpeg.c
+    ${CMAKE_SOURCE_DIR}/core/lib/deflate/deflate.c
+)
+target_include_directories(bench_gfx PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/lib/image
+    ${CMAKE_SOURCE_DIR}/core/lib/gfx
+    ${CMAKE_SOURCE_DIR}/core/lib/deflate
+)
+target_compile_options(bench_gfx PRIVATE -Wall -Wextra -D_GNU_SOURCE)
+
 add_executable(host_test_edid test_edid.c ${CMAKE_SOURCE_DIR}/core/kernel/src/display/edid.c)
 target_include_directories(host_test_edid PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/include)
 add_test(NAME host_test_edid COMMAND host_test_edid)

@@ -68,14 +68,19 @@ bharat_configure_userspace_library(bharat_version_api)
 add_library(bharat_libgfx STATIC
     gfx/framebuffer.c
     gfx/region.c
+    gfx/composite.c
+    gfx/blit.c
+    gfx/damage.c
 )
 target_include_directories(bharat_libgfx PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/gfx
+    ${CMAKE_CURRENT_SOURCE_DIR}/image
 )
 target_link_libraries(bharat_libgfx PUBLIC bharat_freestanding)
 bharat_configure_userspace_library(bharat_libgfx)
 
 add_subdirectory(image)
+target_link_libraries(bharat_libgfx PUBLIC bharat_image)
 add_subdirectory(deflate)
 # Secure ZIP archive reader. Products without archive support compile it out.
 option(BHARAT_ENABLE_ZIP "Build secure ZIP archive reader" ON)
