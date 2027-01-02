@@ -76,7 +76,7 @@ void init_profile_get_context(init_boot_context_t *ctx) {
     __builtin_memset(ctx, 0, sizeof(init_boot_context_t));
 
     ctx->abi_version = BHARAT_INIT_BOOT_CONTEXT_ABI_VERSION;
-    ctx->boot_session_id = 0; // Mock default
+    ctx->boot_session_id = 0; /* too small for it: see bharat_bootstrap_info_t */
     ctx->profile = INIT_PROFILE_TINY;
     ctx->arch_id = 0;
     ctx->platform_id = 0;

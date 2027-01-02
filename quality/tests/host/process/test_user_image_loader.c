@@ -184,13 +184,15 @@ int cap_table_revoke(capability_table_t *table, uint32_t cap) {
     return 0;
 }
 
-int ipc_endpoint_create(capability_table_t *table, uint32_t *send, uint32_t *receive) {
+int ipc_endpoint_create_bound(capability_table_t *table, uint32_t *send, uint32_t *receive) {
     (void)table;
     if (step_fails()) return -1;
     *send = ++g_caps;
     *receive = ++g_caps;
     return 0;
 }
+
+uint64_t bh_boot_session_id(void) { return 0xB007U; }
 
 bh_elf_machine_t arch_elf_get_expected_machine(bool *supported) {
     *supported = true;
@@ -545,6 +547,8 @@ int main(void) {
          va < result.user_stack_top; ++va) assert(byte_at(va) == 0U);
     assert(mapping_of(result.entry_point)->prot == (VM_PROT_USER | VM_PROT_READ | VM_PROT_EXEC));
     assert(mapping_of(result.startup_va)->prot == (VM_PROT_USER | VM_PROT_READ));
+    const bharat_user_startup_t *startup = (const void *)mapping_of(result.startup_va)->pa;
+    assert(startup->bootstrap.boot_session_id == 0xB007U && startup->bootstrap.flags == 0U);
     assert(g_published != 0U);
 
     /* The pages go with the address space, and an MPU build frees the whole block then */

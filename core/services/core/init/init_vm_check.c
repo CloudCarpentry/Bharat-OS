@@ -10,6 +10,7 @@
 #include <bharat/vm/client.h>
 #include <executable_check.h>
 #include <libc_check.h>
+#include <service_identity_check.h>
 #include <thread_check.h>
 #include <ipc_user.h>
 #if defined(BHARAT_RESPONSE_BENCHMARK)
@@ -337,6 +338,19 @@ void init_check_threads(uint32_t namesvc_cap) {
 void init_check_libc(uint32_t namesvc_cap) {
     report(check_memory(namesvc_cap, BH_VM_TEST_CLIENT_LIBC, bh_libc_run_parent),
            "USER_INIT: LIBC_OK\n");
+}
+
+void init_check_service_identity(void) {
+    const bharat_bootstrap_info_t *boot = &bharat_runtime_get_startup()->bootstrap;
+    const bh_identity_parent_t self = {.bootstrap_cap = (uint32_t)boot->bootstrap_cap,
+        .boot_session = boot->boot_session_id, .online = boot->online_core_mask,
+        .module = BH_VM_TEST_CLIENT_MODULE, .service_id = BH_VM_TEST_CLIENT_IDENTITY};
+    const int32_t step = bh_identity_check(&self);
+    if (step != 0) {
+        log_step(step);
+        if (bh_share_child_failed_step != 0) log_step(bh_share_child_failed_step);
+    }
+    report(step == 0 ? NULL : "SERVICE_IDENTITY", "USER_INIT: SERVICE_IDENTITY_OK\n");
 }
 
 void init_check_executables(void) {

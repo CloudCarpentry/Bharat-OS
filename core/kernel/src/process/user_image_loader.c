@@ -12,6 +12,7 @@
 #include "sched/sched.h"
 #include "lib/base/string.h"
 #include "console/console_core.h"
+#include "boot/boot_session.h"
 #include "hal/hal.h"
 #include "hal/hal_boot.h"
 #include "capability.h"
@@ -844,7 +845,7 @@ kstatus_t bh_user_image_load(
     startup->envp = 0;
     startup->bootstrap.abi_version = 1;
     startup->bootstrap.struct_size = sizeof(bharat_bootstrap_info_t);
-    startup->bootstrap.boot_session_id = 0x12345678;
+    startup->bootstrap.boot_session_id = bh_boot_session_id();
     startup->bootstrap.kernel_instance_id = 0;
     startup->bootstrap.home_core_id = hal_cpu_get_id();
     startup->bootstrap.available_kernel_mask = (1ULL << 0);
@@ -865,7 +866,7 @@ kstatus_t bh_user_image_load(
 
     uint32_t namesvc_send_cap = 0;
     uint32_t namesvc_recv_cap = 0;
-    if (process->security_sandbox_ctx && ipc_endpoint_create(process->security_sandbox_ctx, &namesvc_send_cap, &namesvc_recv_cap) != 0) {
+    if (process->security_sandbox_ctx && ipc_endpoint_create_bound(process->security_sandbox_ctx, &namesvc_send_cap, &namesvc_recv_cap) != 0) {
         if (root_bootstrap_cap) cap_table_revoke(process->security_sandbox_ctx, root_bootstrap_cap);
         if (root_self_cap) cap_table_revoke(process->security_sandbox_ctx, root_self_cap);
         status = K_ERR_NO_RESOURCES; loader_print_fail(image, "STARTUP_READY", status); goto fail;

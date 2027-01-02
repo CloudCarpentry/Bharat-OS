@@ -132,6 +132,7 @@ void process_replace_finish(process_replacement_t *next) {
     process->main_thread = thread;
     process->first_thread_id = thread->thread_id;
     process->first_thread_status = 0;
+    process->service_id = 0U; /* another program is not that service */
 
     /* The new program does not wait until the old memory is freed */
     if (user_thread_release(thread, 0U, 0U) != K_OK) {

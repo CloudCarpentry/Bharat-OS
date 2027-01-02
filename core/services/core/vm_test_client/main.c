@@ -6,6 +6,7 @@
 #include <bharat/uapi/syscall_args.h>
 #include <bharat/vm/client.h>
 #include <libc_check.h>
+#include <service_identity_check.h>
 #if defined(BH_VM_TEST_CLIENT_ASKS)
 #include <bharat/namesvc/client.h>
 #include <ipc_user.h>
@@ -92,7 +93,7 @@ static int32_t run(uint32_t mode) {
     if (mode >= BH_VM_TEST_CLIENT_BENCHMARK && mode != BH_VM_TEST_CLIENT_MANY &&
         mode != BH_VM_TEST_CLIENT_SHARE && mode != BH_VM_TEST_CLIENT_GREEDY &&
         mode != BH_VM_TEST_CLIENT_PRIVATE && mode != BH_VM_TEST_CLIENT_THREADS &&
-        mode != BH_VM_TEST_CLIENT_LIBC)
+        mode != BH_VM_TEST_CLIENT_LIBC && mode != BH_VM_TEST_CLIENT_IDENTITY)
         return run_benchmark(mode);
 #endif
 #if defined(BH_VM_TEST_CLIENT_ASKS)
@@ -101,12 +102,13 @@ static int32_t run(uint32_t mode) {
     if (mode == BH_VM_TEST_CLIENT_MANY) return run_many();
     if (mode == BH_VM_TEST_CLIENT_SHARE || mode == BH_VM_TEST_CLIENT_GREEDY ||
         mode == BH_VM_TEST_CLIENT_PRIVATE || mode == BH_VM_TEST_CLIENT_THREADS ||
-        mode == BH_VM_TEST_CLIENT_LIBC) {
+        mode == BH_VM_TEST_CLIENT_LIBC || mode == BH_VM_TEST_CLIENT_IDENTITY) {
         const bharat_bootstrap_info_t *boot = &bharat_runtime_get_startup()->bootstrap;
         const bh_share_child_t self = {.process_cap = (uint32_t)boot->self_process_cap,
             .receive_cap = (uint32_t)boot->service_receive_endpoint,
             .event_cap = (uint32_t)boot->system_control_endpoint};
         if (mode == BH_VM_TEST_CLIENT_SHARE) return bh_share_run_child(&self);
+        if (mode == BH_VM_TEST_CLIENT_IDENTITY) return bh_identity_run_child(&self, boot->boot_session_id);
         if (mode == BH_VM_TEST_CLIENT_THREADS)
             return bh_thread_run_child(&self, boot->online_core_mask, boot->home_core_id);
         if (mode == BH_VM_TEST_CLIENT_LIBC)

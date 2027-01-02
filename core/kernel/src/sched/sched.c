@@ -32,6 +32,7 @@
 // Removed static core_runqueue_t g_runqueues
 
 static volatile uint64_t g_next_thread_id = 1U;
+/* Never goes back, see bh_process.object_id */
 static volatile uint64_t g_next_process_id = 1U;
 
 uint64_t sched_processes_created(void) {
@@ -411,7 +412,6 @@ int sched_global_init(uint32_t core_count) {
   g_active_core_count = core_count;
 
   g_next_thread_id = 1U;
-  g_next_process_id = 1U;
 
   bh_sched_diag_init();
   sched_reset_core_runqueues();
@@ -541,6 +541,7 @@ static bh_process_t *process_create_with(const char *name, struct mem_account *a
   // Explicit multikernel ownership metadata
   slot->process.owner_core_id = current_core;
   slot->process.object_id = slot->process.process_id;
+  slot->process.service_id = 0U;
 
   if (!slot->process.addr_space ||
       aspace_set_account(slot->process.addr_space, slot->process.account) != K_OK ||

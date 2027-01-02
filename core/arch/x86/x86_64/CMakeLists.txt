@@ -6,6 +6,7 @@ add_library(hal_x86_64_cpu OBJECT
     trap_entry.S
     user_entry.c
     arch_random.c
+    wall_clock.c
     context_switch.c
     context_switch.S
     cpu_caps.c

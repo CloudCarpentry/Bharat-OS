@@ -3289,6 +3289,27 @@ target_compile_definitions(host_test_boot_events PRIVATE BHARAT_HOST_TEST=1 BHAR
 add_test(NAME host_test_boot_events COMMAND host_test_boot_events)
 set_tests_properties(host_test_boot_events PROPERTIES LABELS "boot")
 
+# The identity of a boot, and the seed for it in a device tree
+add_executable(host_test_boot_session
+    ../boot/test_boot_session.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/boot/boot_session.c
+    ${CMAKE_SOURCE_DIR}/core/boot/src/adapters/fdt/fdt_adapter.c
+    ${CMAKE_SOURCE_DIR}/core/boot/src/boot_info.c
+)
+target_include_directories(host_test_boot_session PRIVATE
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/src
+    ${CMAKE_SOURCE_DIR}/core/hal/include
+    ${CMAKE_SOURCE_DIR}/core/boot/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+)
+target_compile_definitions(host_test_boot_session PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(host_test_boot_session PRIVATE -UNDEBUG -fsanitize=address,undefined)
+target_link_options(host_test_boot_session PRIVATE -fsanitize=address,undefined)
+add_test(NAME host_test_boot_session COMMAND host_test_boot_session)
+set_tests_properties(host_test_boot_session PROPERTIES LABELS "boot;security")
+
 # Graphical Boot Diagnostics Host Test
 add_executable(host_test_boot_diagnostics
     ../ui/test_boot_diagnostics.c

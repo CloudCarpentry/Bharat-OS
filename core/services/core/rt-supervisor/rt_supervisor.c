@@ -7,6 +7,7 @@
 #include <executable_check.h>
 #include <ipc_user.h>
 #include <libc_check.h>
+#include <service_identity_check.h>
 #include <thread_check.h>
 #include <time_budget_check.h>
 #if BH_RT_KEEPS_SYSTEM_TIME
@@ -348,7 +349,17 @@ static void rt_run_programs(const bharat_bootstrap_info_t *boot) {
         rt_fail("RT_SUPERVISOR_ERROR: threads of a program did not work or did not end\n", 13);
     }
     rt_log("RT_PROGRAMS: THREADS\n");
-    const int32_t step = bh_executable_check(rt_bootstrap_cap(), rt_self_process_cap(), BH_RT_TASK_MODULE);
+    const bh_identity_parent_t identity = {.bootstrap_cap = rt_bootstrap_cap(),
+        .boot_session = boot->boot_session_id, .online = boot->online_core_mask,
+        .module = BH_RT_TASK_MODULE, .service_id = BH_RT_TASK_ROLE_IDENTITY};
+    int32_t step = bh_identity_check(&identity);
+    if (step != 0) {
+        rt_log_step(step);
+        if (bh_share_child_failed_step != 0) rt_log_step(bh_share_child_failed_step);
+        rt_fail("RT_SUPERVISOR_ERROR: programs were not told apart\n", 24);
+    }
+    rt_log("RT_PROGRAMS: SERVICE_IDENTITY\n");
+    step = bh_executable_check(rt_bootstrap_cap(), rt_self_process_cap(), BH_RT_TASK_MODULE);
     if (step != 0) {
         rt_log_step(step);
         rt_fail("RT_SUPERVISOR_ERROR: executable images did not work\n", 19);

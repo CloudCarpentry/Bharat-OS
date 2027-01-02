@@ -75,7 +75,7 @@ registry has a generated `cspace_id`. `process_create()` does not initialize
 
 `bh_process.generation`; that field must not be attested as a valid incarnation.
 
-There is no kernel-backed boot-session or service-incarnation provisioning path.
+There was no kernel-backed boot-session or service-incarnation provisioning path; ADR-056 added one.
 
 Zero values with validity flags cleared must describe unavailable identities.
 
@@ -407,9 +407,9 @@ handoff, recovery, SMP qualification or production-readiness claim.
 
 ### 2. Explicit Remaining Production Blockers
 
-1. **Unprovisioned Boot Session and Incarnation IDs**:
+1. **[RESOLVED in BH-SVC-AUTH-P0-001C] Unprovisioned Boot Session and Incarnation IDs**:
 
-   The kernel currently lacks trusted bootstrap session generation and service incarnation management. `boot_session_id` and `service_incarnation_id` remain 0 and their validity flags remain cleared.
+   The kernel now fills in `boot_session_id` and, for a sender started as a service, `service_incarnation_id`. See [ADR-056](../adr/ADR-056-native-service-identity-and-authority.md#what-the-kernel-provides).
 
 2. **Two-Capability RPC Restriction**:
 

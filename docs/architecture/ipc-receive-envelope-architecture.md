@@ -31,7 +31,7 @@ IPC-P0-002 introduces the **kernel-authenticated receive envelope**:
    - If the capability is `CAP_TYPE_ENDPOINT` with `CAP_RIGHT_ENDPOINT_SEND`, it is installed into the receiver's CSpace as `reply_send_cap` (`BH_IPC_ENVELOPE_F_REPLY_SEND_CAP`).
    - Any other capability type is installed as `authority_cap` (`BH_IPC_ENVELOPE_F_AUTHORITY_CAP`) with descriptive `authority_object_type` and `authority_rights`.
    - Reply send capabilities can never be relabeled as service authority tokens.
-5. **Never Fabricate Unprovisioned Identity**: Where kernel-backed provisioning does not yet exist (`boot_session_id`, `service_incarnation_id`), fields remain strictly `0` and their associated validity flags remain cleared.
+5. **Never Fabricate Unprovisioned Identity**: A value that the kernel does not have stays strictly `0` and its validity flag stays cleared. A sender that was not started as a service has no `service_incarnation_id`.
 6. **Fault-Safe Copyout Rollback**: If usercopy of payload, length, or envelope fails, any newly installed capability in the receiver's CSpace is immediately revoked (`cap_table_revoke`), preventing handle leaks and orphaned capabilities.
 
 ---
@@ -77,7 +77,7 @@ sequenceDiagram
         Kernel->>Kernel: Set valid_fields |= BH_IPC_ENVELOPE_F_AUTHORITY_CAP
     end
 
-    Kernel->>Kernel: Populate bh_ipc_receive_envelope_v1_t (96B)<br/>Set provenance valid_fields (PID, Process, CSpace, Core)<br/>Zero unprovisioned session/incarnation IDs & flags
+    Kernel->>Kernel: Populate bh_ipc_receive_envelope_v1_t (96B)<br/>Set provenance valid_fields (PID, Process, CSpace, Core)<br/>Add the boot session, and the incarnation if the sender is a service
 
     %% Copyout & Fault Handling
     alt All usercopies succeed
@@ -205,8 +205,8 @@ Offset   Field                        Type       Description
 8        valid_fields                 uint64_t   Bitmask of validated fields (BH_IPC_ENVELOPE_F_*)
 16       sender_pid                   uint64_t   Kernel-attested sender Process ID
 24       sender_process_object_id     uint64_t   Kernel process object identity
-32       boot_session_id              uint64_t   Bootstrap session identity (0 if unprovisioned)
-40       service_incarnation_id       uint64_t   Service instance identity (0 if unprovisioned)
+32       boot_session_id              uint64_t   Identity of this boot
+40       service_incarnation_id       uint64_t   Process object ID of a sender started as a service, else 0
 48       sender_cspace_id             uint32_t   Sender CSpace registry ID
 52       sender_owner_core            uint32_t   Sender core ownership identity
 56       authority_cap                uint32_t   Receiver-local authority capability handle
@@ -272,8 +272,8 @@ The implementation was validated against host unit tests, guest boot selftests, 
 
 In accordance with Bharat-OS's strict truth standard, the following production blockers remain open and must not be claimed as resolved:
 
-1. **Unprovisioned Boot Session & Service Incarnation Paths**:
-   The kernel and bootstrap service currently lack cryptographic/monotonic session generation and PM incarnation tracking. `boot_session_id` and `service_incarnation_id` remain 0 with valid bits cleared until bootstrap contracts are extended.
+1. **Boot Session & Service Incarnation Consumers**:
+   The kernel fills in both values for the sender, see [ADR-056](../adr/ADR-056-native-service-identity-and-authority.md#what-the-kernel-provides). The services do not yet compare them with the launch record. On boards without entropy, a clock or a boot counter, the boot session may repeat after a restart.
 2. **Two-Capability RPC Transfer Constraint**:
    The transport transfers exactly one capability handle. RPC patterns requiring both a service authority token and an independent reply endpoint channel remain unsupported until multi-capability descriptors or badged endpoints are implemented.
 3. **Privileged VM Manager & Supervisor RPC Fail-Closed**:

@@ -94,12 +94,15 @@ typedef struct {
     uint64_t cap_rights;
     uint8_t has_provenance;
     uint64_t boot_session_id;
-    uint64_t service_incarnation_id;
+    uint64_t service_incarnation_id; /* the sender's object id if it was launched as a service, or 0 */
     uint32_t reply_cap_to_send;
     uint64_t reply_cap_send_rights;
 } ipc_provenance_t;
 
 int ipc_endpoint_create(capability_table_t* table, uint32_t* out_send_cap, uint32_t* out_recv_cap);
+/* Only the program of this table ever receives from it: the right to receive cannot be passed
+ * on, and ends with the program. So who has the other capability knows who gets the message. */
+int ipc_endpoint_create_bound(capability_table_t *table, uint32_t *out_send_cap, uint32_t *out_recv_cap);
 int ipc_endpoint_send(capability_table_t* table, uint32_t send_cap, const void* payload, uint32_t payload_len, uint64_t timeout_ticks, uint32_t cap_to_send, uint64_t cap_send_rights);
 int ipc_endpoint_send_ex(capability_table_t* table, uint32_t send_cap, const void* payload, uint32_t payload_len, uint64_t timeout_ticks, uint32_t cap_to_send, uint64_t cap_send_rights, const ipc_provenance_t* provenance);
 int ipc_endpoint_receive(capability_table_t* table, uint32_t recv_cap, void* out_payload, uint32_t out_payload_capacity, uint32_t* out_received_len, uint64_t timeout_ticks, uint32_t* out_received_cap);
