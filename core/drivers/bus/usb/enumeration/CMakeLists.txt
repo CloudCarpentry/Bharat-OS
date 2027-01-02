@@ -15,6 +15,8 @@ if(NOT TARGET bh_usb_enumeration)
         usb_control.c
         usb_address_pool.c
         usb_enum.c
+        usb_interface.c
+        usb_class_driver.c
     )
     target_include_directories(bh_usb_enumeration PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(bh_usb_enumeration PUBLIC bh_usb_descriptor)

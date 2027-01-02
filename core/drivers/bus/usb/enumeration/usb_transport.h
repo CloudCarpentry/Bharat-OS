@@ -93,6 +93,7 @@ typedef struct {
     uint64_t transaction_id;
     uint32_t port;
     uint8_t device_address;
+    uint64_t generation;
     bh_usb_status_t status;
     uint16_t bytes_transferred;
 } bh_usb_completion_t;

@@ -32,6 +32,8 @@ set(BH_USB_TEST_TARGETS
     test_malformed_device
     test_stale_completion
     test_multiple_devices
+    test_integrated_demo
+    test_stress_usb
 )
 
 enable_testing()

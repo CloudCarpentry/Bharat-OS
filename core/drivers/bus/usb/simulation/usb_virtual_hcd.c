@@ -227,6 +227,7 @@ static void deliver_due_completions(bh_usb_vhcd_t *hcd, bh_usb_enumerator_t *e)
         }
 
         bh_usb_completion_t comp;
+        zero_mem(&comp, sizeof(comp));
         comp.transaction_id = tx->transaction_id;
         comp.port = tx->port;
         comp.device_address = tx->device_address;
@@ -313,6 +314,7 @@ void bh_usb_vhcd_flush_cancelled(bh_usb_vhcd_t *hcd, bh_usb_enumerator_t *e)
         bh_usb_vhcd_tx_t *tx = &hcd->pending[i];
         if (tx->in_use && tx->cancelled) {
             bh_usb_completion_t comp;
+            zero_mem(&comp, sizeof(comp));
             comp.transaction_id = tx->transaction_id;
             comp.port = tx->port;
             comp.device_address = tx->device_address;

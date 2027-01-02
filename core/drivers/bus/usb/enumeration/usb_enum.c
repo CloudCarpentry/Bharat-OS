@@ -609,6 +609,19 @@ bh_usb_status_t bh_usb_enum_on_completion(bh_usb_enumerator_t *e,
         return BH_USB_ERR_STALE;
     }
 
+    /* Device-generation validation: an old completion must not touch a new device. */
+    if (comp->generation != 0u && comp->generation != dev->generation) {
+        e->stale_completions_ignored++;
+        return BH_USB_ERR_STALE;
+    }
+
+    /* Completion ownership: device address must match the current device. */
+    if (comp->device_address != 0u && dev->address != 0u &&
+        comp->device_address != dev->address) {
+        e->stale_completions_ignored++;
+        return BH_USB_ERR_STALE;
+    }
+
     dev->tx_in_flight = false;
     dev->active_tx_id = 0u;
 
@@ -779,6 +792,8 @@ bh_usb_status_t bh_usb_enum_on_completion(bh_usb_enumerator_t *e,
             finish_device_failure(e, dev, st, false);
             return BH_USB_OK;
         }
+        (void)bh_usb_iface_manager_parse_config(&dev->iface_mgr, dev->scratch,
+                                                comp->bytes_transferred);
 
         dev->state = BH_USB_DEV_SELECT_CONFIG;
         dev->config_candidates_checked++;
