@@ -318,7 +318,7 @@ static inline void fti_init(fat_img_t *fi, uint64_t base_lba,
     assert(fi->root_chain[0] == fi->root_cluster);
 
     uint8_t label_entry[32];
-    char vl[11] = "FTIVOL     ";
+    char vl[11] = {'F', 'T', 'I', 'V', 'O', 'L', ' ', ' ', ' ', ' ', ' '};
     fti_make_entry(label_entry, vl, 0x08U, 0U, 0U);
     fti_push_root(fi, label_entry);
     fti_refresh_fsinfo(fi);
