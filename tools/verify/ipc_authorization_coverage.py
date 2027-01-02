@@ -943,11 +943,15 @@ def _parse_authz_descriptors(repo_root: Path, service_files: list[Path]) -> dict
     return by_symbol
 
 
+# The kernel compares two capabilities (BH_CAP_OP_SAME_OBJECT): object, rights and liveness at once.
+KERNEL_OBJECT_CHECK = "ipc_same_object"
+
+
 def _auth_like(name: str) -> bool:
     low = name.lower()
     return any(tok in low for tok in (
         "authorize", "authz", "cap_validate", "service_dispatch_authorize",
-        "check_cap", "ipc_auth",
+        "check_cap", "ipc_auth", KERNEL_OBJECT_CHECK,
     ))
 
 
@@ -1768,6 +1772,15 @@ def _analyze_service(
         # Scope / rights tokens in path + descriptors.
         rights_tokens = ["BHARAT_CAP_RIGHT_", "BH_CAP_RIGHT_", "NETSTACK_RIGHT_", "CAN_RIGHT_"]
         rights_found = _has_any_context(specific_text, rights_tokens, auth_context)
+        for detail in auth_call_details:
+            if detail["call"] != KERNEL_OBJECT_CHECK:
+                continue
+            # The same object has the same type, and the call names the rights
+            if KERNEL_OBJECT_CHECK not in cap_types:
+                cap_types.append(KERNEL_OBJECT_CHECK)
+            for right in re.findall(r"\bBH_CAP_RIGHT_\w+", detail["call_text"]):
+                if right not in rights_found:
+                    rights_found.append(right)
         scope_tokens = ["BHARAT_CAP_SCOPE_", "BH_CAP_SCOPE_", "required_scope", ".scope"]
         scope_found = _has_any_context(specific_text, scope_tokens, auth_context)
         desc_entries = desc_by_symbol.get(sym, [])
@@ -1810,6 +1823,8 @@ def _analyze_service(
         if any(d["call"] in ("bharat_cap_validate", "bharat_service_dispatch_authorize") for d in auth_call_details) and canonical_utils:
             if not rev_found:
                 rev_found.append("canonical_cap_validate_status")
+        if any(d["call"] == KERNEL_OBJECT_CHECK for d in auth_call_details) and not rev_found:
+            rev_found.append("kernel_same_object")
         # Fail-closed pattern.
         fail_closed_refs: list[dict[str, Any]] = []
         for fn, _scope in path_functions:

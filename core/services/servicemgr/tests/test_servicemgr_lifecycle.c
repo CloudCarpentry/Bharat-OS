@@ -11,18 +11,27 @@ static void test_lifecycle(void) {
     test_ready(inst);
     assert(inst->last_heartbeat_ns==test_now);
     sm_req_health_update_t req={.struct_size=sizeof(req),.service_id=1,.process_id=101,
-        .incarnation_id=1,.boot_session_id=42,.health_state=SM_HEALTH_STATE_READY,.heartbeat_sequence=inst->heartbeat_sequence+1};
+        .incarnation_id=101,.boot_session_id=42,.health_state=SM_HEALTH_STATE_READY,.heartbeat_sequence=inst->heartbeat_sequence+1};
     sm_resp_health_update_t resp;
-    assert(servicemgr_handle_health_update(&req,&resp,102)==BHARAT_IPC_STATUS_ERR_PERM);
+    bh_ipc_receive_envelope_v1_t from=test_envelope_of(102);
+    assert(servicemgr_handle_health_update(&req,&resp,&from)==BHARAT_IPC_STATUS_ERR_PERM);
+    /* The process is right, but the kernel does not say that it is this start of a service, or boot */
+    from=test_envelope_of(101); from.valid_fields&=~(uint64_t)BH_IPC_ENVELOPE_F_SERVICE_INCARNATION;
+    assert(servicemgr_handle_health_update(&req,&resp,&from)==BHARAT_IPC_STATUS_ERR_PERM);
+    from=test_envelope_of(101); from.service_incarnation_id=100;
+    assert(servicemgr_handle_health_update(&req,&resp,&from)==BHARAT_IPC_STATUS_ERR_PERM);
+    from=test_envelope_of(101); from.boot_session_id=43;
+    assert(servicemgr_handle_health_update(&req,&resp,&from)==BHARAT_IPC_STATUS_ERR_PERM);
+    from=test_envelope_of(101);
     req.boot_session_id=43;
-    assert(servicemgr_handle_health_update(&req,&resp,101)==BHARAT_IPC_STATUS_ERR_PERM);
+    assert(servicemgr_handle_health_update(&req,&resp,&from)==BHARAT_IPC_STATUS_ERR_PERM);
     req.boot_session_id=42; req.struct_size--;
-    assert(servicemgr_handle_health_update(&req,&resp,101)==BHARAT_IPC_STATUS_ERR_INVALID);
+    assert(servicemgr_handle_health_update(&req,&resp,&from)==BHARAT_IPC_STATUS_ERR_INVALID);
     req.struct_size++;
     req.incarnation_id=0;
-    assert(servicemgr_handle_health_update(&req,&resp,101)==BHARAT_IPC_STATUS_ERR_PERM);
-    req.incarnation_id=1; req.heartbeat_sequence=inst->heartbeat_sequence;
-    assert(servicemgr_handle_health_update(&req,&resp,101)==BHARAT_IPC_STATUS_ERR_PERM);
+    assert(servicemgr_handle_health_update(&req,&resp,&from)==BHARAT_IPC_STATUS_ERR_PERM);
+    req.incarnation_id=101; req.heartbeat_sequence=inst->heartbeat_sequence;
+    assert(servicemgr_handle_health_update(&req,&resp,&from)==BHARAT_IPC_STATUS_ERR_PERM);
     test_now+=(uint64_t)HEARTBEAT_TIMEOUT_MS*BH_NS_PER_MS+1;
     servicemgr_check_health(test_now);
     assert(inst->state==SM_STATE_FAILED && inst->stop_requested);
@@ -34,7 +43,12 @@ static void test_lifecycle(void) {
     servicemgr_check_health(test_now);
     assert(inst->state==SM_STATE_RESTART_BACKOFF && inst->restart_count==1);
     test_now=inst->next_retry_ns; servicemgr_check_health(test_now);
-    assert(inst->state==SM_STATE_STARTING && inst->incarnation_id==2 && test_spawn_count==2);
+    assert(inst->state==SM_STATE_STARTING && inst->incarnation_id==102 && test_spawn_count==2);
+    /* The start before this one, which may still have messages on the way */
+    from=test_envelope_of(101);
+    req=(sm_req_health_update_t){.struct_size=sizeof(req),.service_id=1,.process_id=102,.incarnation_id=102,
+        .boot_session_id=TEST_BOOT,.health_state=SM_HEALTH_STATE_BOUND,.heartbeat_sequence=1};
+    assert(servicemgr_handle_health_update(&req,&resp,&from)==BHARAT_IPC_STATUS_ERR_PERM);
     test_ready(inst);
     sm_req_stop_t stop={.service_id=1}; sm_resp_stop_t stopped;
     test_stop_status=BHARAT_IPC_STATUS_ERR_INTERNAL;

@@ -8,14 +8,15 @@ Name service / endpoint registry. Provides discovery, registration, versioning, 
 - **Must not depend on:** other `services/*` (no service-to-service compile-time dependency yet), `subsys/*`, `ui/*`.
 - **Must not use:** direct kernel-private headers.
 
-## Planned Public API
-- IPC Schema: Publish Service Endpoint (Name, Version).
-- IPC Schema: Resolve Service Name -> Endpoint Capability Handle.
+## Operations
+Clients use `bharat/namesvc/client.h`.
 
-## Immediate TODOs
-- Establish the primary well-known endpoint.
-- Connect to `services/init` to announce readiness.
-- Implement an in-memory hash table for tracking endpoints by string name.
+- **Register** a name and version with a capability to an endpoint. Only programs that were started as a service can do this. A name belongs to one start of a service, for all its versions, until its endpoint is gone.
+- **Unregister** a name. Only the start of the service that registered it can do this, with a capability to the same endpoint. To anybody else the name looks unknown.
+- **Look up** a name. Everybody can do this and gets a capability that can only send.
 
-## Status
-Stub.
+The kernel says who the sender is, and whether a capability names the same endpoint as another one. The service asks it each time and keeps no answers. See [ADR-056](../../../docs/adr/ADR-056-native-service-identity-and-authority.md#what-the-services-check).
+
+## Limits
+- It does not know which service the sender is, so a service can take a name that nobody has yet.
+- The registry has a fixed number of places and is searched from the start to the end.

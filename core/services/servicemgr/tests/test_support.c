@@ -5,6 +5,7 @@
 uint64_t test_now;
 int32_t test_spawn_status, test_stop_status;
 uint32_t test_process_state, test_spawn_count;
+bh_ipc_receive_envelope_v1_t test_envelope;
 static struct { uint32_t ep, len; unsigned char bytes[128]; bool used; } packets[16];
 void bharat_runtime_log(const char *msg) { (void)msg; }
 int bharat_sched_yield(void) { return 0; }
@@ -14,8 +15,7 @@ long bh_syscall(long nr, long arg, long a2, long a3, long a4, long a5, long a6) 
     (void)a3; (void)a4; (void)a5; (void)a6;
     if (nr == SYSCALL_CAPABILITY_INVOKE) {
         const bharat_sys_cap_invoke_args_t *a = (const bharat_sys_cap_invoke_args_t *)(uintptr_t)arg;
-        if (!a || !a->cap_id || a->opcode != BH_ENDPOINT_OP_CLOSE) return -1;
-        return 0;
+        return a ? mock_invoke(a) : -1;
     }
     if (!arg) return -1;
     if (nr == SYSCALL_ENDPOINT_SEND) {
@@ -39,7 +39,7 @@ long bh_syscall(long nr, long arg, long a2, long a3, long a4, long a5, long a6) 
                 a->out_envelope_capacity < sizeof(bh_ipc_receive_envelope_v1_t)) return -1;
             *(uint32_t *)(uintptr_t)a->out_len_ptr = 0;
             bh_ipc_receive_envelope_v1_t *env = (bh_ipc_receive_envelope_v1_t *)(uintptr_t)a->out_envelope_ptr;
-            memset(env, 0, sizeof(*env));
+            *env = test_envelope;
             env->version = BH_IPC_RECEIVE_ENVELOPE_VERSION_V1;
             env->struct_size = sizeof(*env);
             for (unsigned i = 0; i < 16; ++i) if (packets[i].used && packets[i].ep == a->recv_cap) {
@@ -67,6 +67,13 @@ long bh_syscall(long nr, long arg, long a2, long a3, long a4, long a5, long a6) 
     return -1;
 }
 
+bh_ipc_receive_envelope_v1_t test_envelope_of(uint64_t process_object) {
+    return (bh_ipc_receive_envelope_v1_t){.valid_fields = BH_IPC_ENVELOPE_F_SENDER_PROCESS_OBJECT |
+            BH_IPC_ENVELOPE_F_BOOT_SESSION | BH_IPC_ENVELOPE_F_SERVICE_INCARNATION,
+        .sender_pid = process_object, .sender_process_object_id = process_object,
+        .service_incarnation_id = process_object, .boot_session_id = TEST_BOOT};
+}
+
 static int32_t spawn(void *ctx, const bh_service_launch_spec_t *spec, bh_service_launch_result_t *out) {
     (void)ctx; assert(spec && out);
     if (test_spawn_status) return test_spawn_status;
@@ -83,11 +90,15 @@ const bh_service_launcher_ops_t test_launcher = {.spawn=spawn, .request_stop=sto
 static const bh_servicemgr_clock_ops_t clock_ops = {.now_ns=clock_now};
 bh_servicemgr_t *test_setup(void) {
     memset(packets, 0, sizeof(packets));
+    memset(g_mock_caps, 0, sizeof(g_mock_caps));
+    memset(&test_envelope, 0, sizeof(test_envelope));
+    mock_cap(TEST_LAUNCH_EVENT, TEST_LAUNCH_OBJECT, BH_CAP_RIGHT_ENDPOINT_SEND);
     test_now = 1000; test_spawn_status = test_stop_status = 0; test_spawn_count = 0;
-    bh_servicemgr_dependencies_t deps = {.launcher=&test_launcher, .clock=&clock_ops};
+    bh_servicemgr_dependencies_t deps = {.launcher=&test_launcher, .clock=&clock_ops,
+        .launch_event_cap=TEST_LAUNCH_EVENT};
     assert(servicemgr_init(&deps) == 0);
     bh_servicemgr_t *mgr = servicemgr_get_instance();
-    mgr->boot_session_id = 42; mgr->my_endpoint = 0x200;
+    mgr->boot_session_id = TEST_BOOT; mgr->my_endpoint = 0x200;
     return mgr;
 }
 void test_enqueue(uint32_t endpoint, const bharat_ipc_msg_header_t *header, const void *payload) {
@@ -115,7 +126,8 @@ int32_t test_health(bh_service_instance_t *inst, uint32_t state) {
         .health_state=state, .heartbeat_sequence=inst->heartbeat_sequence+1,
         .timestamp_ticks=UINT64_MAX};
     sm_resp_health_update_t resp;
-    return servicemgr_handle_health_update(&req, &resp, inst->process_id);
+    const bh_ipc_receive_envelope_v1_t env = test_envelope_of(inst->process_id);
+    return servicemgr_handle_health_update(&req, &resp, &env);
 }
 void test_ready(bh_service_instance_t *inst) {
     assert(test_health(inst, SM_HEALTH_STATE_BOUND) == 0);

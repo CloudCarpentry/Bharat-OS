@@ -21,6 +21,16 @@ long bh_syscall(long n, long a1, long a2, long a3, long a4, long a5, long a6) {
 static uint64_t g_test_now_ns = 1000ULL * BH_NS_PER_MS;
 static uint32_t g_next_pid = 100U;
 
+/* What the kernel says about a message of this service */
+static const bh_ipc_receive_envelope_v1_t *sent_by(const bh_service_instance_t *inst) {
+    static bh_ipc_receive_envelope_v1_t env;
+    env = (bh_ipc_receive_envelope_v1_t){.valid_fields = BH_IPC_ENVELOPE_F_SENDER_PROCESS_OBJECT |
+            BH_IPC_ENVELOPE_F_BOOT_SESSION | BH_IPC_ENVELOPE_F_SERVICE_INCARNATION,
+        .sender_process_object_id = inst->process_id, .service_incarnation_id = inst->incarnation_id,
+        .boot_session_id = servicemgr_get_instance()->boot_session_id};
+    return &env;
+}
+
 static int32_t e2e_clock_now(void *ctx, uint64_t *out_now_ns) {
     (void)ctx;
     *out_now_ns = g_test_now_ns;
@@ -137,20 +147,20 @@ void test_e2e_service_orchestration(void) {
         .heartbeat_sequence = 1,
     };
     sm_resp_health_update_t hb_resp = {0};
-    assert(servicemgr_handle_health_update(&hb, &hb_resp, inst_pm->process_id) == BHARAT_IPC_STATUS_OK);
+    assert(servicemgr_handle_health_update(&hb, &hb_resp, sent_by(inst_pm)) == BHARAT_IPC_STATUS_OK);
     hb.health_state = SM_HEALTH_STATE_READY;
     hb.heartbeat_sequence = 2;
-    assert(servicemgr_handle_health_update(&hb, &hb_resp, inst_pm->process_id) == BHARAT_IPC_STATUS_OK);
+    assert(servicemgr_handle_health_update(&hb, &hb_resp, sent_by(inst_pm)) == BHARAT_IPC_STATUS_OK);
 
     hb.service_id = inst_vm->service_id;
     hb.process_id = inst_vm->process_id;
     hb.incarnation_id = inst_vm->incarnation_id;
     hb.health_state = SM_HEALTH_STATE_BOUND;
     hb.heartbeat_sequence = 1;
-    assert(servicemgr_handle_health_update(&hb, &hb_resp, inst_vm->process_id) == BHARAT_IPC_STATUS_OK);
+    assert(servicemgr_handle_health_update(&hb, &hb_resp, sent_by(inst_vm)) == BHARAT_IPC_STATUS_OK);
     hb.health_state = SM_HEALTH_STATE_READY;
     hb.heartbeat_sequence = 2;
-    assert(servicemgr_handle_health_update(&hb, &hb_resp, inst_vm->process_id) == BHARAT_IPC_STATUS_OK);
+    assert(servicemgr_handle_health_update(&hb, &hb_resp, sent_by(inst_vm)) == BHARAT_IPC_STATUS_OK);
 
     assert(servicemgr_handle_query(&req_q_pm, &resp_q_pm) == BHARAT_IPC_STATUS_OK);
     assert(resp_q_pm.state == SM_STATE_RUNNING);
@@ -195,7 +205,7 @@ void test_e2e_service_orchestration(void) {
         hb.incarnation_id = inst_pm->incarnation_id;
         hb.health_state = SM_HEALTH_STATE_READY;
         hb.heartbeat_sequence = ++pm_hb_seq;
-        assert(servicemgr_handle_health_update(&hb, &hb_resp, inst_pm->process_id) == BHARAT_IPC_STATUS_OK);
+        assert(servicemgr_handle_health_update(&hb, &hb_resp, sent_by(inst_pm)) == BHARAT_IPC_STATUS_OK);
 
         // Tick 1: Heartbeat timeout marks vm_manager FAILED and requests process stop
         servicemgr_check_health(g_test_now_ns);
@@ -212,7 +222,7 @@ void test_e2e_service_orchestration(void) {
         hb.incarnation_id = inst_pm->incarnation_id;
         hb.health_state = SM_HEALTH_STATE_READY;
         hb.heartbeat_sequence = ++pm_hb_seq;
-        assert(servicemgr_handle_health_update(&hb, &hb_resp, inst_pm->process_id) == BHARAT_IPC_STATUS_OK);
+        assert(servicemgr_handle_health_update(&hb, &hb_resp, sent_by(inst_pm)) == BHARAT_IPC_STATUS_OK);
 
         servicemgr_check_health(g_test_now_ns);
         assert(inst_vm->state == SM_STATE_STARTING);
@@ -223,10 +233,10 @@ void test_e2e_service_orchestration(void) {
         hb.incarnation_id = inst_vm->incarnation_id;
         hb.health_state = SM_HEALTH_STATE_BOUND;
         hb.heartbeat_sequence = 1;
-        assert(servicemgr_handle_health_update(&hb, &hb_resp, inst_vm->process_id) == BHARAT_IPC_STATUS_OK);
+        assert(servicemgr_handle_health_update(&hb, &hb_resp, sent_by(inst_vm)) == BHARAT_IPC_STATUS_OK);
         hb.health_state = SM_HEALTH_STATE_READY;
         hb.heartbeat_sequence = 2;
-        assert(servicemgr_handle_health_update(&hb, &hb_resp, inst_vm->process_id) == BHARAT_IPC_STATUS_OK);
+        assert(servicemgr_handle_health_update(&hb, &hb_resp, sent_by(inst_vm)) == BHARAT_IPC_STATUS_OK);
         assert(inst_vm->state == SM_STATE_RUNNING);
     }
 

@@ -7,11 +7,10 @@
 #include <bharat/vm/client.h>
 #include <libc_check.h>
 #include <service_identity_check.h>
-#if defined(BH_VM_TEST_CLIENT_ASKS)
-#include <bharat/namesvc/client.h>
-#include <ipc_user.h>
-#endif
 #include <thread_check.h>
+#include <bharat/namesvc/client.h>
+#include <bharat/uapi/vm_manager/contract.h>
+#include <ipc_user.h>
 #if defined(BHARAT_RESPONSE_BENCHMARK)
 #include "response_bench.h"
 #endif
@@ -78,6 +77,51 @@ static int32_t run_asking(void) {
 }
 #endif
 
+#define OWN_NAME "vm_test_client"
+
+static uint32_t find(const char *name) {
+    bharat_service_id_t id = 0;
+    bharat_ipc_endpoint_t endpoint = 0;
+    uint32_t version = 0;
+    return namesvc_lookup(name, &id, &endpoint, &version) == NAMESVC_STATUS_OK ? (uint32_t)endpoint : 0U;
+}
+
+/* What the name service lets a program do with its own name, and with that of somebody else. The
+ * program ends with its name registered, and init then starts it again. */
+static int32_t check_names(void) {
+    uint32_t send = 0, receive = 0, other_send = 0, other_receive = 0;
+    if (find(OWN_NAME) != 0U) return 51; /* the start before this one is gone, and its name too */
+    if (ipc_endpoint_create(&send, &receive) != 0 ||
+        ipc_endpoint_create(&other_send, &other_receive) != 0) return 52;
+    for (uint32_t round = 0; round < 2U; ++round) {
+        if (namesvc_register(OWN_NAME, 1U, send, 1U, 0U) != NAMESVC_STATUS_OK) return 53;
+        const uint32_t found = find(OWN_NAME);
+        if (!ipc_same_object(receive, found, BH_CAP_RIGHT_ENDPOINT_SEND) ||
+            ipc_same_object(other_receive, found, BH_CAP_RIGHT_ENDPOINT_SEND)) return 54;
+        if (namesvc_register(OWN_NAME, 1U, other_send, 1U, 0U) == NAMESVC_STATUS_OK) return 55;
+        if (namesvc_unregister(OWN_NAME, other_send) == NAMESVC_STATUS_OK) return 56;
+        if (round == 0U && (namesvc_unregister(OWN_NAME, send) != NAMESVC_STATUS_OK ||
+                            find(OWN_NAME) != 0U)) return 57;
+        (void)ipc_endpoint_close(found);
+    }
+
+    /* Everybody has a capability to this service, and nobody else may remove its name */
+    const uint32_t service = find(VM_MANAGER_SERVICE_NAME);
+    if (service == 0U || namesvc_unregister(VM_MANAGER_SERVICE_NAME, service) == NAMESVC_STATUS_OK ||
+        namesvc_register(VM_MANAGER_SERVICE_NAME, BHARAT_SERVICE_VM_MANAGER, send,
+                         BH_VM_INTERFACE_VERSION_V1, 0U) == NAMESVC_STATUS_OK ||
+        namesvc_register(VM_MANAGER_SERVICE_NAME, BHARAT_SERVICE_VM_MANAGER, send,
+                         BH_VM_INTERFACE_VERSION_V1 + 1U, 0U) == NAMESVC_STATUS_OK) return 59;
+    const uint32_t again = find(VM_MANAGER_SERVICE_NAME);
+    if (!ipc_same_object(service, again, BH_CAP_RIGHT_ENDPOINT_SEND)) return 60;
+    if (ipc_endpoint_close(service) != 0 || ipc_endpoint_close(again) != 0) return 61;
+
+    /* A name whose endpoint is gone is free at once. The program then ends with the other one. */
+    if (ipc_endpoint_close(receive) != 0 || ipc_endpoint_close(send) != 0) return 62;
+    if (find(OWN_NAME) != 0U) return 63;
+    return namesvc_register(OWN_NAME, 1U, other_send, 1U, 0U) == NAMESVC_STATUS_OK ? 0 : 64;
+}
+
 /* Returns 0, or the step that failed. */
 static int32_t run(uint32_t mode) {
 #if defined(BHARAT_RESPONSE_BENCHMARK)
@@ -117,6 +161,10 @@ static int32_t run(uint32_t mode) {
             .mode = BH_VM_TEST_CLIENT_SHARE, .module = BH_VM_TEST_CLIENT_MODULE};
         return mode == BH_VM_TEST_CLIENT_GREEDY ? bh_limit_run_child(&self, &starts)
                                                 : bh_private_run_child(&self);
+    }
+    if (mode == BH_VM_TEST_CLIENT_EXIT) {
+        const int32_t step = check_names();
+        if (step != 0) return step;
     }
     bh_vm_client_t client;
     bh_vm_space_handle_t space = 0;

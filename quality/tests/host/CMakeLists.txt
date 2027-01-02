@@ -413,6 +413,7 @@ add_executable(test_servicemgr
 )
 
 target_include_directories(test_servicemgr PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_SOURCE_DIR}/interface/include"
     "${CMAKE_SOURCE_DIR}/interface"
     "${CMAKE_BINARY_DIR}/generated/include"
@@ -1869,6 +1870,32 @@ add_executable(test_process_manager
 )
 target_include_directories(test_process_manager PRIVATE ${CMAKE_SOURCE_DIR}/interface/include ${CMAKE_SOURCE_DIR}/core/lib/ipc/include ${CMAKE_SOURCE_DIR}/core/lib/cap/include ${CMAKE_SOURCE_DIR}/core/kernel/include)
 add_test(NAME host_test_process_manager COMMAND test_process_manager)
+
+add_executable(test_namesvc_registry test_namesvc_registry.c
+    ${CMAKE_SOURCE_DIR}/core/services/namesvc/src/registry.c
+    ${CMAKE_SOURCE_DIR}/core/services/namesvc/src/ipc_dispatch.c)
+target_include_directories(test_namesvc_registry PRIVATE
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/core/lib/ipc/include
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/include
+    ${CMAKE_SOURCE_DIR}/core/services/namesvc/include
+    ${CMAKE_SOURCE_DIR}/core/services/namesvc/src)
+add_test(NAME host_test_namesvc_registry COMMAND test_namesvc_registry)
+set_tests_properties(host_test_namesvc_registry PROPERTIES LABELS "capability")
+
+add_executable(test_pm_authorization
+    process_vm/test_pm_authorization.c
+    ${CMAKE_SOURCE_DIR}/core/services/process_manager/process_manager.c
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_validate.c
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_authz.c
+    ${CMAKE_SOURCE_DIR}/core/lib/handle/handle_table.c
+    ${CMAKE_SOURCE_DIR}/core/lib/elf/elf_load_plan.c
+    ${CMAKE_SOURCE_DIR}/core/lib/elf/elf_parser.c
+)
+target_include_directories(test_pm_authorization PRIVATE ${CMAKE_SOURCE_DIR}/interface/include ${CMAKE_SOURCE_DIR}/core/lib/ipc/include ${CMAKE_SOURCE_DIR}/core/lib/cap/include ${CMAKE_SOURCE_DIR}/core/kernel/include)
+add_test(NAME host_test_pm_authorization COMMAND test_pm_authorization)
+set_tests_properties(host_test_pm_authorization PROPERTIES LABELS "capability")
 
 add_executable(test_console_format console/test_console_format.c ${CMAKE_SOURCE_DIR}/core/kernel/src/console/console_format.c)
 target_include_directories(test_console_format PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/src)

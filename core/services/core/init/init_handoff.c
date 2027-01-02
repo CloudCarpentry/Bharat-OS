@@ -4,6 +4,7 @@
 #include <bharat/runtime/runtime.h>
 #include <bharat/namesvc/client.h>
 #include <bharat/ipc/ipc.h>
+#include <bharat/uapi/capability/rights.h>
 #include <bharat/uapi/init/bootstrap.h>
 #include <bharat/uapi/servicemgr/contract.h>
 #include <bharat/uapi/servicemgr/handoff.h>
@@ -23,9 +24,11 @@ int init_handoff_to_supervisor(const init_boot_context_t *ctx, struct init_runti
         }
     }
 
-    uint32_t auth_cap = bharat_runtime_get_bootstrap_cap();
+    /* Only who started the supervisor can receive what it reports about its start. The supervisor
+     * asks the kernel whether this is a capability to do that, and closes it. */
+    const uint32_t auth_cap = rt->services[INIT_SVC_SERVICEMGR].launch.event_receive_cap;
     if (auth_cap == 0U || auth_cap == BHARAT_CAP_INVALID_HANDLE) {
-        bharat_runtime_log("services/init: supervisor handoff denied: missing bootstrap authority\n");
+        bharat_runtime_log("services/init: supervisor handoff denied: init did not start it\n");
         return -EPERM;
     }
 
@@ -82,7 +85,8 @@ int init_handoff_to_supervisor(const init_boot_context_t *ctx, struct init_runti
     bharat_ipc_msg_header_t rep_hdr = {0};
     sm_handoff_resp_t rep = {0};
 
-    int32_t rc = bharat_ipc_call_ex(sm_ep, &req_hdr, &begin_req, &rep_hdr, &rep, sizeof(rep), 1000U);
+    int32_t rc = bharat_ipc_call_cap_ex(sm_ep, &req_hdr, &begin_req, BH_CAP_RIGHT_ENDPOINT_RECEIVE,
+                                &rep_hdr, &rep, sizeof(rep), 1000U);
     if (rc != BHARAT_IPC_STATUS_OK || rep.status != BHARAT_IPC_STATUS_OK) {
         return (rc == BHARAT_IPC_STATUS_ERR_PERM || rep.status == BHARAT_IPC_STATUS_ERR_PERM) ? -EPERM : -EIO;
     }
@@ -135,7 +139,8 @@ int init_handoff_to_supervisor(const init_boot_context_t *ctx, struct init_runti
         req_hdr.capability_transfer = auth_cap;
         rep = (sm_handoff_resp_t){0};
 
-        rc = bharat_ipc_call_ex(sm_ep, &req_hdr, &svc_req, &rep_hdr, &rep, sizeof(rep), 1000U);
+        rc = bharat_ipc_call_cap_ex(sm_ep, &req_hdr, &svc_req, BH_CAP_RIGHT_ENDPOINT_RECEIVE,
+                                &rep_hdr, &rep, sizeof(rep), 1000U);
         if (rc != BHARAT_IPC_STATUS_OK || rep.status != BHARAT_IPC_STATUS_OK) {
             return (rc == BHARAT_IPC_STATUS_ERR_PERM || rep.status == BHARAT_IPC_STATUS_ERR_PERM) ? -EPERM : -EIO;
         }
@@ -155,7 +160,8 @@ int init_handoff_to_supervisor(const init_boot_context_t *ctx, struct init_runti
     req_hdr.capability_transfer = auth_cap;
     rep = (sm_handoff_resp_t){0};
 
-    rc = bharat_ipc_call_ex(sm_ep, &req_hdr, &commit_req, &rep_hdr, &rep, sizeof(rep), 1000U);
+    rc = bharat_ipc_call_cap_ex(sm_ep, &req_hdr, &commit_req, BH_CAP_RIGHT_ENDPOINT_RECEIVE,
+                                &rep_hdr, &rep, sizeof(rep), 1000U);
     if (rc != BHARAT_IPC_STATUS_OK || rep.status != BHARAT_IPC_STATUS_OK) {
         return (rc == BHARAT_IPC_STATUS_ERR_PERM || rep.status == BHARAT_IPC_STATUS_ERR_PERM) ? -EPERM : -EIO;
     }

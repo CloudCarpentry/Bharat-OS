@@ -4,6 +4,9 @@
 #include <bharat/uapi/ipc/status.h>
 #include <stddef.h>
 
+/* These are requests of the legacy interface of the process manager, which refuses them all. The
+ * real one needs a capability to its endpoint, and only init has that. So for now this service
+ * watches what init started, and cannot start or stop a program itself. */
 static bharat_ipc_endpoint_t pm_endpoint = BHARAT_CAP_INVALID_HANDLE;
 
 static bharat_ipc_endpoint_t get_pm_endpoint(void) {

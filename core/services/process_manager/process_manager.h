@@ -102,6 +102,7 @@ typedef struct {
     uint32_t memory_profile;
     uint32_t event_send_cap;
     uint32_t service_id;
+    uint64_t owner; /* process object that asked for it, as the kernel says. Only it may use the handle */
     bool kernel_reaped; /* only this record is left, for whoever asks how it ended */
 
 } bh_pm_process_v1_t;

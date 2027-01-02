@@ -432,7 +432,6 @@ bharat_status_t bh_pm_handle_spawn_with_cap_v1(const bh_pm_spawn_request_v1_t *r
     proc->memory_profile = req->memory_profile;
     proc->event_send_cap = capability_transfer;
     proc->service_id = req->reserved;
-    proc->incarnation_id = 1;
 
     if (g_fail_stage == 1) {
         // Rollback Phase 1
@@ -506,6 +505,7 @@ bharat_status_t bh_pm_handle_spawn_with_cap_v1(const bh_pm_spawn_request_v1_t *r
     k_proc.service_id = proc->service_id;
 
     proc->kernel_process_id = k_proc.pid;
+    proc->incarnation_id = k_proc.pid; /* what the kernel says about its messages (ADR-056) */
     proc->kernel_process_cap = k_proc.cap;
     proc->state = BH_PM_STATE_SPACE_CREATED_V1;
 
@@ -782,6 +782,9 @@ bool bh_pm_collect_ended(void) {
             unfinished = unfinished || g_kernel_ops.query_exit != NULL;
             continue;
         }
+        /* The program had its right to report from this one */
+        if (proc->event_send_cap != 0U) (void)bharat_ipc_endpoint_close(proc->event_send_cap);
+        proc->event_send_cap = 0U;
         proc->kernel_reaped = true;
         proc->exit_code = exit_code;
         proc->exit_reason = exit_reason;
@@ -821,6 +824,31 @@ void bh_pm_notify_exit_v1(uint64_t kernel_process_id, int32_t exit_code, uint32_
 // IPC Dispatch Loop for versioned UAPI
 // -----------------------------------------------------------------------------
 
+/* Who may ask: init starts this service and is the only one that gets a capability to its endpoint.
+ * The kernel checks that for every message. In addition, a program belongs to the process that had
+ * it started, and its handle is a number that others could guess. For them it does not exist. */
+static void hide_foreign_process(uint32_t opcode, void *request, uint64_t sender) {
+    if (opcode != BH_PM_OP_QUERY_V1 && opcode != BH_PM_OP_REQUEST_TERMINATE_V1 &&
+        opcode != BH_PM_OP_WAIT_V1 && opcode != BH_PM_OP_REAP_V1) return;
+    _Static_assert(offsetof(bh_pm_query_request_v1_t, process_handle) == 8U &&
+                   offsetof(bh_pm_terminate_request_v1_t, process_handle) == 8U &&
+                   offsetof(bh_pm_wait_request_v1_t, process_handle) == 8U &&
+                   offsetof(bh_pm_reap_request_v1_t, process_handle) == 8U, "handle in requests");
+    bh_pm_query_request_v1_t *named = request;
+    bh_pm_process_v1_t *proc = NULL;
+    if (bh_user_handle_lookup(&g_pm_handle_table, named->process_handle, BHARAT_CAP_OBJ_PROCESS,
+                              (void **)&proc, NULL) != BH_HANDLE_TABLE_SUCCESS ||
+        !proc || proc->owner != sender) {
+        named->process_handle = 0U;
+    }
+}
+
+static void set_owner(bh_pm_handle_t handle, uint64_t sender) {
+    bh_pm_process_v1_t *proc = NULL;
+    if (bh_user_handle_lookup(&g_pm_handle_table, handle, BHARAT_CAP_OBJ_PROCESS, (void **)&proc,
+                              NULL) == BH_HANDLE_TABLE_SUCCESS && proc) proc->owner = sender;
+}
+
 /* The kernel notifies the endpoint when a program has ended, see native_start(). So the loop
  * waits without a limit, and an idle system stays asleep. */
 #define RETRY_TICKS 100U /* until it asks again to end a program that it could not end */
@@ -831,8 +859,8 @@ void process_manager_loop(bharat_ipc_endpoint_t endpoint) {
     bharat_ipc_msg_header_t req_header;
     bharat_ipc_msg_header_t resp_header;
     bh_ipc_receive_envelope_v1_t env;
-    uint8_t payload_buf[512];
-    uint8_t resp_payload_buf[512];
+    uint8_t payload_buf[512] __attribute__((aligned(8)));
+    uint8_t resp_payload_buf[512] __attribute__((aligned(8)));
 
     while (true) {
         local_memset(&req_header, 0, sizeof(req_header));
@@ -857,7 +885,9 @@ void process_manager_loop(bharat_ipc_endpoint_t endpoint) {
             bharat_sched_yield();
             continue;
         }
-        if (req_header.service_id != PROCESS_MANAGER_SERVICE_ID) {
+        const uint64_t sender = (env.valid_fields & BH_IPC_ENVELOPE_F_SENDER_PROCESS_OBJECT) != 0U
+                                    ? env.sender_process_object_id : 0U;
+        if (req_header.service_id != PROCESS_MANAGER_SERVICE_ID || sender == 0U) {
             if (env.authority_cap != 0U) (void)bharat_ipc_endpoint_close(env.authority_cap);
             if (env.reply_send_cap != 0U) (void)bharat_ipc_endpoint_close(env.reply_send_cap);
             continue;
@@ -876,14 +906,16 @@ void process_manager_loop(bharat_ipc_endpoint_t endpoint) {
 
         // Route between legacy v0 and modern v1 interface versions
         if (req_header.interface_version == BH_PM_INTERFACE_VERSION_V1) {
+            hide_foreign_process(req_header.opcode, payload_buf, sender);
             switch (req_header.opcode) {
                 case BH_PM_OP_SPAWN_V1: {
                     if (req_header.payload_size == sizeof(bh_pm_spawn_request_v1_t)) {
                         const bh_pm_spawn_request_v1_t *req = (const bh_pm_spawn_request_v1_t *)payload_buf;
                         bh_pm_spawn_response_v1_t *resp = (bh_pm_spawn_response_v1_t *)resp_payload_buf;
                         dispatch_status = bh_pm_handle_spawn_with_cap_v1(req, resp, env.authority_cap);
-                        if (dispatch_status == BHARAT_IPC_STATUS_OK && env.authority_cap != 0U) {
-                            retained_auth_cap = true;
+                        if (dispatch_status == BHARAT_IPC_STATUS_OK) {
+                            set_owner(resp->process_handle, sender);
+                            retained_auth_cap = env.authority_cap != 0U;
                         }
                         resp_size = sizeof(bh_pm_spawn_response_v1_t);
                     } else {
@@ -952,7 +984,8 @@ void process_manager_loop(bharat_ipc_endpoint_t endpoint) {
                     break;
             }
         } else {
-            // Legacy v0 interface — authorize exclusively against kernel-verified env.authority_cap
+            /* Legacy v0 interface. Its processes are only records here and no kernel object, so no
+             * capability can name one: every request is refused. */
             switch (req_header.opcode) {
                 case PM_OP_CREATE: {
                     if (req_header.payload_size >= sizeof(pm_req_create_t)) {

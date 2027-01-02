@@ -3,8 +3,8 @@
 #include <string.h>
 #include <stdio.h>
 #include <bharat/uapi/ipc/status.h>
-#include <bharat/cap/cap_validate.h>
-#include <bharat/cap/cap_authz.h>
+#include <bharat/uapi/capability/rights.h>
+#include <ipc_user.h>
 #include <bharat/runtime/runtime.h>
 #include <bharat/namesvc/client.h>
 #include <bharat/syscalls.h>
@@ -14,24 +14,8 @@
 /* Owned exclusively by the supervisor event loop. No cross-core mutation. */
 static bh_servicemgr_t g_servicemgr;
 
-/* Weak fallbacks so standalone unit tests that do not link libcap_base or libipc
+/* Weak fallbacks so standalone unit tests that do not link libipc
  * still link cleanly and fail closed. */
-int32_t __attribute__((weak)) bharat_service_dispatch_authorize(
-    uint32_t service_id,
-    uint32_t opcode,
-    const bharat_service_authz_desc_t *descs,
-    uint32_t desc_count,
-    bharat_cap_handle_t caller_cap,
-    uint64_t target_object_id) {
-    (void)service_id;
-    (void)opcode;
-    (void)descs;
-    (void)desc_count;
-    (void)caller_cap;
-    (void)target_object_id;
-    return BHARAT_IPC_STATUS_ERR_PERM;
-}
-
 int32_t __attribute__((weak)) bharat_ipc_recv_envelope_ex(
     bharat_ipc_endpoint_t endpoint,
     bharat_ipc_msg_header_t *header,
@@ -180,14 +164,13 @@ static int32_t start_service(bh_service_instance_t *inst) {
     }
     uint64_t now = 0;
     if (now_ns(&now) != 0) return BHARAT_IPC_STATUS_ERR_INTERNAL;
-    if (!g_servicemgr.deps.launcher || !g_servicemgr.deps.launcher->spawn ||
-        inst->incarnation_id == UINT64_MAX) {
+    if (!g_servicemgr.deps.launcher || !g_servicemgr.deps.launcher->spawn) {
         set_state(inst, SM_STATE_FAILED);
         return BHARAT_IPC_STATUS_ERR_PERM;
     }
     bh_service_launch_spec_t spec = {.service_id = inst->service_id,
         .executable_id = inst->graph_rec.executable_id, .priority = inst->graph_rec.priority,
-        .boot_session_id = g_servicemgr.boot_session_id, .incarnation_id = inst->incarnation_id + 1};
+        .boot_session_id = g_servicemgr.boot_session_id};
     bh_service_launch_result_t result = {0};
     int32_t rc = g_servicemgr.deps.launcher->spawn(g_servicemgr.deps.launcher->ctx, &spec, &result);
     if (rc != 0 || result.status != 0 || result.process_id == 0) {
@@ -195,7 +178,7 @@ static int32_t start_service(bh_service_instance_t *inst) {
         return rc != 0 ? rc : BHARAT_IPC_STATUS_ERR_INTERNAL;
     }
     inst->process_id = result.process_id;
-    inst->incarnation_id = spec.incarnation_id;
+    inst->incarnation_id = result.process_id; /* never used again in this boot (ADR-056) */
     inst->heartbeat_sequence = 0;
     inst->stop_requested = false;
     inst->health_state = SM_HEALTH_STATE_SPAWNED;
@@ -219,17 +202,22 @@ int32_t servicemgr_start_all(void) {
 
 int32_t servicemgr_handle_health_update(const sm_req_health_update_t *req,
                                        sm_resp_health_update_t *resp,
-                                       uint64_t authenticated_pid) {
+                                       const bh_ipc_receive_envelope_v1_t *envelope) {
     if (!resp) return BHARAT_IPC_STATUS_ERR_INVALID;
     resp->status = BHARAT_IPC_STATUS_ERR_PERM;
-    if (!req || req->struct_size != sizeof(*req) || req->padding ||
+    if (!req || !envelope || req->struct_size != sizeof(*req) || req->padding ||
         req->health_state > SM_HEALTH_STATE_STOPPED) {
         resp->status = BHARAT_IPC_STATUS_ERR_INVALID;
         return resp->status;
     }
     bh_service_instance_t *inst = find_instance(req->service_id);
     if (!inst) return resp->status = BHARAT_IPC_STATUS_ERR_NOT_FOUND;
-    if (!authenticated_pid || authenticated_pid != inst->process_id ||
+    const uint64_t known = BH_IPC_ENVELOPE_F_SENDER_PROCESS_OBJECT | BH_IPC_ENVELOPE_F_BOOT_SESSION |
+                           BH_IPC_ENVELOPE_F_SERVICE_INCARNATION;
+    if ((envelope->valid_fields & known) != known || !inst->process_id ||
+        envelope->sender_process_object_id != inst->process_id ||
+        envelope->service_incarnation_id != inst->incarnation_id ||
+        envelope->boot_session_id != g_servicemgr.boot_session_id ||
         req->process_id != inst->process_id || !req->boot_session_id ||
         req->boot_session_id != g_servicemgr.boot_session_id ||
         req->incarnation_id != inst->incarnation_id || !req->incarnation_id ||
@@ -473,77 +461,23 @@ int32_t servicemgr_stage_commit(const sm_handoff_commit_t *req) {
     return 0;
 }
 
-static const bharat_service_authz_desc_t servicemgr_authz_descs[] = {
-    {
-        .opcode = SM_OP_REGISTER,
-        .object_type = BHARAT_CAP_OBJ_SERVICE,
-        .required_rights = BHARAT_CAP_RIGHT_WRITE,
-    },
-    {
-        .opcode = SM_OP_START,
-        .object_type = BHARAT_CAP_OBJ_SERVICE,
-        .required_rights = BHARAT_CAP_RIGHT_EXECUTE,
-    },
-    {
-        .opcode = SM_OP_STOP,
-        .object_type = BHARAT_CAP_OBJ_SERVICE,
-        .required_rights = BHARAT_CAP_RIGHT_EXECUTE,
-    },
-    {
-        .opcode = SM_OP_QUERY,
-        .object_type = BHARAT_CAP_OBJ_SERVICE,
-        .required_rights = BHARAT_CAP_RIGHT_READ,
-    },
-    {
-        .opcode = SM_OP_HANDOFF_BEGIN,
-        .object_type = BHARAT_CAP_OBJ_SERVICE,
-        .required_rights = BHARAT_CAP_RIGHT_WRITE | BHARAT_CAP_RIGHT_GRANT,
-    },
-    {
-        .opcode = SM_OP_HANDOFF_SERVICE,
-        .object_type = BHARAT_CAP_OBJ_SERVICE,
-        .required_rights = BHARAT_CAP_RIGHT_WRITE | BHARAT_CAP_RIGHT_GRANT,
-    },
-    {
-        .opcode = SM_OP_HANDOFF_COMMIT,
-        .object_type = BHARAT_CAP_OBJ_SERVICE,
-        .required_rights = BHARAT_CAP_RIGHT_WRITE | BHARAT_CAP_RIGHT_GRANT,
-    },
-};
-
-int32_t servicemgr_authorize(uint32_t opcode, const void *req, bharat_cap_handle_t caller_cap) {
-    if (!req || caller_cap == BHARAT_CAP_INVALID_HANDLE) {
-        return BHARAT_IPC_STATUS_ERR_PERM;
-    }
-
-    uint64_t target_object_id = 0;
+int32_t servicemgr_authorize(uint32_t opcode, bharat_cap_handle_t caller_cap) {
     switch (opcode) {
     case SM_OP_REGISTER:
+    case SM_OP_START:
+    case SM_OP_STOP:
+    case SM_OP_QUERY:
     case SM_OP_HANDOFF_BEGIN:
     case SM_OP_HANDOFF_SERVICE:
     case SM_OP_HANDOFF_COMMIT:
-        target_object_id = 0;
-        break;
-    case SM_OP_START:
-        target_object_id = ((const sm_req_start_t *)req)->service_id;
-        break;
-    case SM_OP_STOP:
-        target_object_id = ((const sm_req_stop_t *)req)->service_id;
-        break;
-    case SM_OP_QUERY:
-        target_object_id = ((const sm_req_query_t *)req)->service_id;
         break;
     default:
         return BHARAT_IPC_STATUS_ERR_OPCODE;
     }
-
-    return bharat_service_dispatch_authorize(
-        SERVICEMGR_SERVICE_ID,
-        opcode,
-        servicemgr_authz_descs,
-        sizeof(servicemgr_authz_descs) / sizeof(servicemgr_authz_descs[0]),
-        caller_cap,
-        target_object_id);
+    return caller_cap <= UINT32_MAX &&
+           ipc_same_object(g_servicemgr.deps.launch_event_cap, (uint32_t)caller_cap,
+                           BH_CAP_RIGHT_ENDPOINT_RECEIVE)
+               ? BHARAT_IPC_STATUS_OK : BHARAT_IPC_STATUS_ERR_PERM;
 }
 
 int32_t servicemgr_poll_once(bh_servicemgr_t *mgr, uint64_t wait_deadline_ns) {
@@ -616,13 +550,12 @@ int32_t servicemgr_poll_once(bh_servicemgr_t *mgr, uint64_t wait_deadline_ns) {
     int32_t dispatch_rc = BHARAT_IPC_STATUS_ERR_PERM;
 
     if (header.opcode == SM_OP_HEALTH_UPDATE) {
-        /* Health updates are authenticated by kernel-supplied sender_pid provenance. */
-        dispatch_rc = servicemgr_handle_health_update(&payload.health, &resp.health, env.sender_pid);
+        dispatch_rc = servicemgr_handle_health_update(&payload.health, &resp.health, &env);
         resp_size = sizeof(resp.health);
     } else {
         /* Privileged administrative and handoff operations require env.authority_cap;
          * env.reply_send_cap is never used as administrative authority. */
-        dispatch_rc = servicemgr_authorize(header.opcode, &payload, env.authority_cap);
+        dispatch_rc = servicemgr_authorize(header.opcode, env.authority_cap);
         if (dispatch_rc == BHARAT_IPC_STATUS_OK) {
             switch (header.opcode) {
             case SM_OP_REGISTER:
@@ -642,7 +575,10 @@ int32_t servicemgr_poll_once(bh_servicemgr_t *mgr, uint64_t wait_deadline_ns) {
                 resp_size = sizeof(resp.query);
                 break;
             case SM_OP_HANDOFF_BEGIN:
-                dispatch_rc = servicemgr_stage_begin(&payload.begin);
+                /* No records from another boot */
+                dispatch_rc = (env.valid_fields & BH_IPC_ENVELOPE_F_BOOT_SESSION) != 0U &&
+                              payload.begin.boot_session_id == env.boot_session_id
+                                  ? servicemgr_stage_begin(&payload.begin) : BHARAT_IPC_STATUS_ERR_INVALID;
                 resp.handoff.status = dispatch_rc;
                 resp_size = sizeof(resp.handoff);
                 break;
