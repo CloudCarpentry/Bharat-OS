@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "camera.h"
 
-#include <string.h>
+/* Freestanding: avoid libc string.h dependency. */
 
 /* Avoid malloc dependency issues: freestanding declares malloc. */
 void *malloc(size_t size);
@@ -111,7 +111,7 @@ bh_camera_status_t bh_camera_generate_synthetic_frame(uint32_t width, uint32_t h
         return BH_CAMERA_ERR_UNSUPPORTED_FORMAT;
 
     bh_camera_frame_t f;
-    memset(&f, 0, sizeof(f));
+    cam_set(&f, 0, sizeof(f));
     f.width = width;
     f.height = height;
     f.format = format;
@@ -625,13 +625,13 @@ bh_camera_status_t bh_camera_frame_queue_init(bh_camera_frame_queue_t *q,
                                              bh_camera_queue_slot_t *slots, size_t capacity,
                                              bool latest_frame_policy, bool sequence_tracking) {
     if (q == NULL || slots == NULL || capacity == 0U) return BH_CAMERA_ERR_INVALID_ARGUMENT;
-    memset(q, 0, sizeof(*q));
+    cam_set(q, 0, sizeof(*q));
     q->slots = slots;
     q->capacity = capacity;
     q->latest_frame_policy = latest_frame_policy;
     q->sequence_tracking = sequence_tracking;
     for (size_t i = 0; i < capacity; ++i) {
-        memset(&slots[i], 0, sizeof(slots[i]));
+        cam_set(&slots[i], 0, sizeof(slots[i]));
     }
     return BH_CAMERA_OK;
 }
