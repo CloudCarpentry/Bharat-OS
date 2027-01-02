@@ -32,9 +32,9 @@ trust chain. The CAN manager is a consumer of this shared gap, not an
 appropriate place to invent a CAN-specific authority mechanism.
 
 Two designs were compared. Design B was approved on 2026-12-31 with the four
-additions below. The identity part is implemented, see
-[What the kernel provides](#what-the-kernel-provides). The yes/no operation, the
-real checks in the services and the native qualification are not.
+additions below. The identity part and the yes/no operation are implemented, see
+[What the kernel provides](#what-the-kernel-provides). The real checks in the
+services and the native qualification are not.
 
 ## Decision
 
@@ -76,8 +76,7 @@ the operation that consumes authority.
    a service record is no kernel object, so no kernel operation consumes its
    authority. The operation answers whether a received capability names the same
    object as one that the service holds, and has the required rights. It reveals
-   nothing else. Its number and arguments are reviewed with the change that adds
-   it.
+   nothing else. See [The same-object check](#the-same-object-check).
 3. **Fast paths follow one rule**, see below.
 4. **The permissive resolvers go.** `namesvc`, `process_manager` and `servicemgr`
    accept any handle that is not invalid. Each loses its resolver in the change
@@ -141,6 +140,32 @@ The first source that the board has is used. The kernel prints which one.
 The value tells boots apart. It is not a secret and no key may be made from it. With
 `TIMER_ONLY`, do not rely on it to reject a record that was stored before a restart:
 such a board needs a boot counter in persistent memory first.
+
+### The same-object check
+
+`BH_CAP_OP_SAME_OBJECT` (58) is an operation of `BH_SYS_CAPABILITY_INVOKE`. Its number
+and its request were approved on 2027-01-02. The caller invokes it on a capability that
+it holds, an endpoint or a process, and passes a `bh_cap_same_object_t` with the one that
+it was given and the rights which that one must have.
+
+| Answer | Meaning |
+|---|---|
+| `BH_OK` | Yes: both are live, name the same object, and the presented one has the rights |
+| `BH_ERR_ACCESS_DENIED` | No. Another object or type, a missing right, revoked, used up, never valid and an endpoint that is closed all look the same |
+| `BH_ERR_BAD_CAPABILITY` | The caller's own capability is not valid |
+| `BH_ERR_NOT_SUPPORTED` | The caller's own capability is neither an endpoint nor a process |
+| `BH_ERR_INVALID_ARGUMENT` | Wrong version, size or flags, `arg1` not 0, no right, or a right that the object type does not have |
+| `BH_ERR_FAULT` | The request cannot be read |
+
+- Both handles are looked up in the caller's own table, in one step under its lock. So a
+  revoke comes before both or after both, and a handle that was closed and given out again
+  in between cannot match.
+- No revoke that has reported success before the call can lead to a yes. A revoke that ran
+  out of time leads to a no as well, because the capability is not live.
+- A yes is about this moment. Nothing is held after it. A record that outlives the request
+  keeps the presented capability and asks again when it is used.
+- A no is not written to the log, or a client could fill it.
+- The call runs on the home CPU of the program and sends no message to another CPU.
 
 ## Alternative considered
 
@@ -214,9 +239,9 @@ change another contributor's shared interfaces.
 
 ## Consequences
 
-- This ADR approves the yes/no operation in principle. It approves no operation
-  number, syscall, capability right, envelope layout, startup layout, or generic
-  shared-memory transport; the changes that need one bring it to review.
+- The yes/no operation has its number and request. This ADR approves no other
+  operation number, syscall, capability right, envelope layout, startup layout, or
+  generic shared-memory transport; the changes that need one bring it to review.
 - Each kind of resource needs its own kernel operation and negative tests. A
   missing operation means denial.
 - Services receive a capability with every request, so slots are reused often. A

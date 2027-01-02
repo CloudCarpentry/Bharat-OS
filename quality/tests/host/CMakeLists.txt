@@ -3532,6 +3532,7 @@ set_tests_properties(host_test_ipc_loans PROPERTIES LABELS "ipc")
 # Pending endpoint transfers exercise the actual CSpace/revocation boundary.
 add_executable(test_ipc_transfer_lifetime
     test_ipc_transfer_lifetime.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_same_object.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/endpoint_ipc.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_cspace.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_dispatch.c
