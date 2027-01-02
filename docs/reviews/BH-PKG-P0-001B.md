@@ -30,10 +30,10 @@ standard.
   draft v1 manifest decoder (no heap allocation, fixed storage).
 - `core/lib/pkg/bh_pkg_validate.c` - package content validation, integrity
   verification and pure platform compatibility engine.
-- `core/lib/pkg/bh_pkg_sha256.c` - SHA-256 adapter: public PSA API
-  (`psa_hash_compute`) in normal builds, vendored `sha256.c` one-shot function
-  in standalone host builds. `bh_pkg_sha256_config.h` is the standalone
-  TF-PSA-Crypto configuration.
+- `core/lib/pkg/bh_pkg_sha256.c` - SHA-256 adapter over the vendored
+  TF-PSA-Crypto `sha256.c` one-shot function. That source is built into
+  `bharat_pkg` in all builds. `bh_pkg_sha256_config.h` is the minimal
+  freestanding TF-PSA-Crypto configuration.
 - `core/lib/pkg/CMakeLists.txt`, `core/lib/CMakeLists.txt` -
   `bharat_pkg` library target and `BHARAT_ENABLE_PKG` option (requires
   `BHARAT_ENABLE_ZIP`).
@@ -109,9 +109,10 @@ directory, installed or executed.
 ## 5. Integrity and signature status
 
 - `bh_pkg_sha256()` reuses the existing audited vendored TF-PSA-Crypto code.
-  Normal CMake builds link `bharat_libcrypto` and call `psa_hash_compute`.
-  Standalone host builds compile the vendored `sha256.c` with a minimal config
+  All builds compile the vendored `sha256.c` with a minimal freestanding config
   and call its one-shot function. No new cryptographic algorithm was written.
+  This avoids the PSA API path, which needs generated driver wrappers that are
+  not tracked in this repository and pulls in host time headers.
 - Entry-point and asset SHA-256 digests are verified independently of ZIP
   CRC32. ZIP CRC32 remains corruption detection only.
 - Draft v1 has no signature field. `bh_pkg_result_t` always reports
