@@ -212,6 +212,14 @@ static kstatus_t give_endpoint(bh_process_t *child, const bh_cap_locator_t *offe
     return bh_cap_transfer_install(offer, child->security_sandbox_ctx, rights, out);
 }
 
+/* Before the program runs. Its launcher has the authority to start programs, and nobody else
+ * has a capability to one that has not started. The kernel tells receivers that the program is
+ * a service from its own record only. What the program may read is a copy. */
+static void name_service(bh_process_t *child, bharat_user_startup_t *startup, uint32_t service_id) {
+    child->service_id = service_id;
+    startup->bootstrap.flags = service_id;
+}
+
 /* --- Managing a program --- */
 
 typedef struct {
@@ -360,7 +368,7 @@ static kstatus_t process_op_here(process_op_t *op) {
             status = give_endpoint(child, &op->offer, CAP_RIGHT_ENDPOINT_SEND, &received, &startup);
             if (status != K_OK) return status;
             startup->bootstrap.system_control_endpoint = received;
-            if (op->arg1 != 0) startup->bootstrap.flags = (uint32_t)op->arg1;
+            if (op->arg1 != 0) name_service(child, startup, (uint32_t)op->arg1);
         }
         return sched_enqueue(thread, hal_cpu_get_id());
     case BH_PROCESS_OP_TERMINATE:
@@ -522,6 +530,10 @@ static kstatus_t invoke_process(bh_process_t *caller, const capability_entry_t *
                opcode != BH_PROCESS_OP_QUERY_OBJECTS) {
         return K_ERR_CAP_OWNERSHIP;
     }
+    /* A service without an endpoint to its launcher, or with a part of its id, would start as
+     * something else than what the launcher asked for. */
+    if (opcode == BH_PROCESS_OP_START && ((arg0 == 0U && arg1 != 0U) || arg1 > UINT32_MAX))
+        return K_ERR_INVALID_ARG;
     kstatus_t status = K_OK;
     if (opcode == BH_PROCESS_OP_BIND_NAMESVC || (opcode == BH_PROCESS_OP_START && arg0 != 0U)) {
         if (arg0 > UINT32_MAX) return K_ERR_CAP_INVALID;
@@ -644,7 +656,6 @@ static kstatus_t create_image_here(const program_spec_t *spec, capability_table_
     if (startup &&
         ipc_endpoint_create(child->security_sandbox_ctx, &event_send, &event_recv) == IPC_OK) {
         startup->bootstrap.system_control_endpoint = event_send;
-        startup->bootstrap.flags = child->process_id;
     }
     return K_OK;
 }
@@ -858,7 +869,7 @@ static kstatus_t launch_here(launch_t *launch) {
     status = give_endpoint(child, &launch->event, CAP_RIGHT_ENDPOINT_SEND, &received, &startup);
     if (status != K_OK) return status;
     startup->bootstrap.system_control_endpoint = received;
-    startup->bootstrap.flags = launch->service_id;
+    name_service(child, startup, launch->service_id);
     /* The launcher's own send handle stays private to it until it reaps the program:
      * revoking it would revoke the program's. */
     child->launch_event_cap = launch->event_send;

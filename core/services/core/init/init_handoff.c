@@ -4,6 +4,7 @@
 #include <bharat/runtime/runtime.h>
 #include <bharat/namesvc/client.h>
 #include <bharat/ipc/ipc.h>
+#include <bharat/uapi/init/bootstrap.h>
 #include <bharat/uapi/servicemgr/contract.h>
 #include <bharat/uapi/servicemgr/handoff.h>
 #include <bharat/uapi/ipc/status.h>
@@ -28,6 +29,10 @@ int init_handoff_to_supervisor(const init_boot_context_t *ctx, struct init_runti
         return -EPERM;
     }
 
+    const bharat_user_startup_t *startup = bharat_runtime_get_startup();
+    const uint64_t session_id = startup ? startup->bootstrap.boot_session_id : 0U;
+    if (session_id == 0U) return -EINVAL; /* only the kernel knows it */
+
     uint32_t record_count = 0U;
     uint32_t running_count = 0U;
     uint32_t req_ready = 0U, req_failed = 0U, opt_ready = 0U, opt_failed = 0U;
@@ -49,7 +54,6 @@ int init_handoff_to_supervisor(const init_boot_context_t *ctx, struct init_runti
         }
     }
 
-    uint64_t session_id = ctx->boot_session_id ? (uint64_t)ctx->boot_session_id : 1ULL;
     sm_handoff_begin_t begin_req = {
         .abi_major = 1U,
         .abi_minor = 0U,
@@ -92,7 +96,8 @@ int init_handoff_to_supervisor(const init_boot_context_t *ctx, struct init_runti
         }
 
         sm_handoff_service_t svc_req = {0};
-        svc_req.incarnation_id = sr->attempts ? (uint64_t)sr->attempts : 1ULL;
+        /* What the kernel says about the messages of this service (ADR-056) */
+        svc_req.incarnation_id = sr->launch.process_id;
         svc_req.process_id = (uint32_t)sr->launch.process_id;
         svc_req.record_index = rec_idx++;
         svc_req.service_id = (uint16_t)sr->desc->id;

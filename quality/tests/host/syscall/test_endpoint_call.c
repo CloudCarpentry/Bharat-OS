@@ -69,6 +69,7 @@ int cap_table_revoke(capability_table_t *table, uint32_t cap) {
     ++g_closed_send;
     return g_revoke_result;
 }
+uint64_t bh_boot_session_id(void) { return 77U; }
 int ipc_endpoint_send_ex(capability_table_t *table, uint32_t cap, const void *payload,
                          uint32_t length, uint64_t timeout, uint32_t cap_to_send, uint64_t rights,
                          const ipc_provenance_t *sender) {
@@ -77,7 +78,8 @@ int ipc_endpoint_send_ex(capability_table_t *table, uint32_t cap, const void *pa
     assert(sender->has_provenance && sender->sender_pid == 1234U &&
            sender->sender_process_object_id == 5678U && sender->sender_cspace_id == 42U &&
            sender->sender_owner_core == 2U && sender->reply_cap_to_send == 9U &&
-           sender->reply_cap_send_rights == CAP_RIGHT_ENDPOINT_SEND);
+           sender->reply_cap_send_rights == CAP_RIGHT_ENDPOINT_SEND &&
+           sender->boot_session_id == 77U && sender->service_incarnation_id == 0U);
     if (g_send_result == IPC_OK) ++g_sent;
     return g_send_result;
 }

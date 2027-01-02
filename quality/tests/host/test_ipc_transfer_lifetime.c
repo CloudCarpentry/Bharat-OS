@@ -404,9 +404,41 @@ static void test_authenticated_envelope_lifecycle(void) {
         assert(cap_table_revoke(receiver, env.authority_cap) == 0);
         assert(cap_table_revoke(receiver, env.reply_send_cap) == 0);
 
+    /* 4. What the kernel knows about the sender's start and launch arrives as it is */
+    prov.reply_cap_to_send = 0U;
+    prov.boot_session_id = 0xB0070001ULL;
+    prov.service_incarnation_id = prov.sender_process_object_id;
+    assert(ipc_endpoint_send_ex(sender, send_cap, &payload, sizeof(payload), 0U, 0U, 0U, &prov) == IPC_OK);
+    assert(ipc_endpoint_receive_envelope(receiver, endpoint_recv, &received_payload,
+                                         sizeof(received_payload), &received_len, 0U, &env) == IPC_OK);
+    assert((env.valid_fields & BH_IPC_ENVELOPE_F_BOOT_SESSION) != 0 && env.boot_session_id == 0xB0070001ULL);
+    assert((env.valid_fields & BH_IPC_ENVELOPE_F_SERVICE_INCARNATION) != 0 &&
+           env.service_incarnation_id == env.sender_process_object_id);
+
     cap_table_destroy(sender);
     cap_table_destroy(receiver);
     assert(live_allocations == 0U);
+}
+
+/* Who may receive from a bound endpoint is the same program for as long as it exists */
+static void test_bound_endpoint_stays_with_its_program(void) {
+    capability_table_t *program = cap_table_create();
+    capability_table_t *other = cap_table_create();
+    uint32_t send = 0U, receive = 0U, taken = 0U, length = 0U, word = 7U;
+    bh_cap_locator_t offer;
+    assert(ipc_endpoint_create_bound(program, &send, &receive) == IPC_OK);
+    assert(cap_table_delegate(program, other, receive, CAP_RIGHT_ENDPOINT_RECEIVE, &taken) != 0);
+    assert(bh_cap_transfer_capture(program, receive, CAP_RIGHT_ENDPOINT_RECEIVE, &offer) != K_OK);
+    /* but anybody may be let to send to it */
+    assert(cap_table_delegate(program, other, send, CAP_RIGHT_ENDPOINT_SEND, &taken) == 0);
+    assert(ipc_endpoint_send(other, taken, &word, sizeof(word), 0U, 0U, 0U) == IPC_OK);
+    word = 0U;
+    assert(ipc_endpoint_receive(program, receive, &word, sizeof(word), &length, 0U, NULL) == IPC_OK &&
+           word == 7U);
+    /* until the program is gone */
+    assert(cap_table_destroy(program) == K_OK);
+    assert(ipc_endpoint_send(other, taken, &word, sizeof(word), 0U, 0U, 0U) != IPC_OK);
+    assert(cap_table_destroy(other) == K_OK && live_allocations == 0U);
 }
 
 static void test_endpoint_close_cancel_and_reclamation(void) {
@@ -566,6 +598,7 @@ int main(void) {
     test_notifications();
     test_endpoints_are_limited();
     test_authenticated_envelope_lifecycle();
+    test_bound_endpoint_stays_with_its_program();
     test_repeated_lifecycle();
     test_saturation_and_stale_epoch();
     test_registry_slot64_and_foreign_owner();

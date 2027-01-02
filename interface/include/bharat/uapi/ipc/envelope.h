@@ -43,8 +43,8 @@ typedef struct bh_ipc_receive_envelope_v1 {
     uint64_t valid_fields;             /* offset 8 */
     uint64_t sender_pid;               /* offset 16 */
     uint64_t sender_process_object_id; /* offset 24 */
-    uint64_t boot_session_id;          /* offset 32 */
-    uint64_t service_incarnation_id;   /* offset 40 */
+    uint64_t boot_session_id;          /* offset 32, never 0 */
+    uint64_t service_incarnation_id;   /* offset 40, of the sender if it is a service */
     uint32_t sender_cspace_id;         /* offset 48 */
     uint32_t sender_owner_core;        /* offset 52 */
     uint32_t authority_cap;            /* offset 56, receiver-local */

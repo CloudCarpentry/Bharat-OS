@@ -112,6 +112,10 @@ int fdt_adapter_parse(const void *fdt_blob, boot_info_t *out_bi) {
             } else if (is_chosen) {
                 if (fdt_str_eq_local(prop_name, "bootargs")) {
                     boot_info_set_cmdline(out_bi, (const char *)prop_data, len);
+                } else if (fdt_str_eq_local(prop_name, "rng-seed") && len != 0U) {
+                    out_bi->firmware.has_rng_seed = true;
+                    out_bi->firmware.rng_seed_phys = (uint64_t)(uintptr_t)prop_data;
+                    out_bi->firmware.rng_seed_size = len;
                 } else if (fdt_str_eq_local(prop_name, "linux,initrd-start")) {
                     if (len == 4) {
                         initrd_start = fdt_u32_swap(*(const uint32_t *)prop_data);

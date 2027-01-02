@@ -205,6 +205,7 @@ int services_init_main(void) {
     init_check_private_memory(init_runtime_namesvc_cap());
     init_check_threads(init_runtime_namesvc_cap());
     init_check_libc(init_runtime_namesvc_cap());
+    init_check_service_identity();
     init_check_executables();
     visit_all_cpus(startup);
 #if defined(BHARAT_INIT_START_MACHINE)

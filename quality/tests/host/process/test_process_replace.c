@@ -127,6 +127,7 @@ void mm_switch_active_aspace(uint32_t cpu, address_space_t *from, address_space_
 kstatus_t user_thread_release(bh_thread_t *thread, uint32_t cpus, uint32_t priority) {
     assert(thread == &g_threads[NEW_THREAD] && cpus == 0U && priority == 0U);
     assert(g_process.addr_space == &g_new && g_process.main_thread == thread);
+    assert(g_process.service_id == 0U); /* the new program was not launched as the service */
     g_released = true;
     return g_release_fails ? K_ERR_NO_RESOURCES : K_OK;
 }
@@ -151,6 +152,7 @@ static void reset(uint32_t others) {
     g_process.main_thread = &g_threads[0];
     g_process.first_thread_id = g_threads[0].thread_id;
     g_process.ending = false;
+    g_process.service_id = 7U;
     g_process.brk_start = g_process.brk_current = 0x77000U;
     g_spaces = 1U;
     g_steps_left = g_space_busy = 0U;

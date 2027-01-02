@@ -20,7 +20,6 @@
 #define CAP_CHECK_ROUNDS 24U
 #define CAP_CHECK_ALL_ROUNDS (CAP_CHECK_ROUNDS + 16U) /* with those of run_copy_round() */
 #define CAP_CHECK_MAX_POLLS 2000U
-#define CAP_CHECK_MAX_TRIES 20U
 #define CAP_CHECK_TAG 0xCA900000U
 #define CAP_CHECK_RIGHTS (CAP_RIGHT_DELEGATE | CAP_RIGHT_MEMORY_MAP)
 
@@ -68,26 +67,30 @@ static bool wait_for_all(const uint32_t *values, uint32_t online, uint32_t round
   return true;
 }
 
-/* A CPU that stays in kernel code for long answers late, which is not an error here. */
+/* A CPU that stays in kernel code for long answers late, which is not an error here. Nor is
+ * it if an emulator does not run that CPU for a while. */
 static bool share(capability_table_t *from, capability_table_t *to, uint32_t cap,
                   uint32_t *out_cap) {
-  for (uint32_t i = 0; i < CAP_CHECK_MAX_TRIES; ++i) {
-    int rc = cap_table_delegate(from, to, cap, CAP_CHECK_RIGHTS, out_cap);
-    if (rc != K_ERR_TIMEOUT) {
-      return rc == 0;
+  const uint64_t end = sched_get_ticks() + CAP_CHECK_MAX_POLLS;
+  int rc = cap_table_delegate(from, to, cap, CAP_CHECK_RIGHTS, out_cap);
+  while ((rc == K_ERR_TIMEOUT || rc == K_ERR_NO_RESOURCES) && sched_get_ticks() < end) {
+    /* The kernel keeps a few requests without an answer and has no room for more. The
+     * monitor thread asks again about them, but it is the one that runs this check. */
+    if (rc == K_ERR_NO_RESOURCES) {
+      cap_remote_retry();
     }
     sched_sleep(1U);
+    rc = cap_table_delegate(from, to, cap, CAP_CHECK_RIGHTS, out_cap);
   }
-  return false;
+  return rc == 0;
 }
 
 static int revoke(capability_table_t *table, uint32_t cap) {
-  int rc = K_ERR_TIMEOUT;
-  for (uint32_t i = 0; i < CAP_CHECK_MAX_TRIES && rc == K_ERR_TIMEOUT; ++i) {
+  const uint64_t end = sched_get_ticks() + CAP_CHECK_MAX_POLLS;
+  int rc = cap_table_revoke(table, cap);
+  while (rc == K_ERR_TIMEOUT && sched_get_ticks() < end) {
+    sched_sleep(1U);
     rc = cap_table_revoke(table, cap);
-    if (rc == K_ERR_TIMEOUT) {
-      sched_sleep(1U);
-    }
   }
   return rc;
 }

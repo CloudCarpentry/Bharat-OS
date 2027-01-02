@@ -47,6 +47,7 @@
 #include "arch/arch_cpu_caps.h"
 #include "arch/arch_caps.h"
 #include "boot/boot_mode.h"
+#include "boot/boot_session.h"
 #include "boot/boot_selftest.h"
 #include "hal/hal_hw_caps.h"
 #include "kernel/primitive.h"
@@ -179,6 +180,8 @@ void boot_common_early(const boot_info_t *boot) {
     } else {
         KPRINT("  [CAP] UP Only\n");
     }
+
+    bh_boot_session_init(boot);
 
     init_subsystems();
 

@@ -319,6 +319,7 @@ bh_process_t* process_create(const char* name) {
     // In stub environments hal_cpu_get_id may be tricky, just set to 0.
     slot->process.owner_core_id = 0;
     slot->process.object_id = slot->process.process_id;
+    slot->process.service_id = 0U;
 
     return &slot->process;
 }

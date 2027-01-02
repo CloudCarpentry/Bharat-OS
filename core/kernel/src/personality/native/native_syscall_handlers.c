@@ -8,6 +8,7 @@
 #include "capability/cap_lookup.h"
 #include "syscall/syscall_capability.h"
 #include "ipc_endpoint.h"
+#include "boot/boot_session.h"
 #include "mm.h"
 #include "mm/vm_memory_cap.h"
 #include "hal/hal.h"
@@ -177,6 +178,9 @@ static ipc_provenance_t ipc_describe_sender(const bh_syscall_ctx_t *ctx,
         .sender_cspace_id = table->cspace_id,
         .sender_owner_core = table->owner_core,
         .has_provenance = 1U,
+        .boot_session_id = bh_boot_session_id(),
+        .service_incarnation_id =
+            ctx->process->service_id != 0U ? ctx->process->object_id : 0U,
         .reply_cap_to_send = reply_cap_to_send,
         .reply_cap_send_rights = reply_cap_send_rights,
     };

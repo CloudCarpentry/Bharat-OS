@@ -28,6 +28,8 @@ void init_check_private_memory(uint32_t namesvc_cap);
 void init_check_threads(uint32_t namesvc_cap);
 /* Runs a program that uses the C library on each CPU in turn. */
 void init_check_libc(uint32_t namesvc_cap);
+/* Starts programs as services, and checks that the kernel tells them apart. */
+void init_check_service_identity(void);
 /* Creates executable images, starts one, and checks what the kernel must refuse. */
 void init_check_executables(void);
 #if defined(BHARAT_INIT_CHECK_LINUX_PROGRAM)

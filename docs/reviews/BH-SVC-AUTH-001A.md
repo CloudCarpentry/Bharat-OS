@@ -1,5 +1,9 @@
 # BH-SVC-AUTH-001A — Native service identity and authority audit
 
+> This audit describes the state before BH-SVC-AUTH-P0-001C, which closed the gaps for
+> the boot session, the service ID and the service incarnation in the kernel. See
+> [ADR-056](../adr/ADR-056-native-service-identity-and-authority.md#what-the-kernel-provides).
+
 ## Outcome
 
 **Native production authority and CAN IPC are BLOCKED.** The current

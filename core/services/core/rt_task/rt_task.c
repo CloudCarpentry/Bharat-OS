@@ -3,6 +3,7 @@
 #include <bharat/uapi/init/bootstrap.h>
 #include <compute_check.h>
 #include <ipc_user.h>
+#include <service_identity_check.h>
 #include <thread_check.h>
 #include <time_budget_check.h>
 #if BH_RT_HAS_RESERVED_OBJECTS
@@ -99,6 +100,8 @@ static int run_shared_check(const void *argument) {
     case BH_RT_TASK_ROLE_SHARE: return bh_share_run_child(&self);
     case BH_RT_TASK_ROLE_GREEDY: return bh_limit_run_child(&self, &starts);
     case BH_RT_TASK_ROLE_PRIVATE: return bh_private_run_child(&self);
+    case BH_RT_TASK_ROLE_IDENTITY:
+        return bh_identity_run_child(&self, startup->bootstrap.boot_session_id);
 #if BH_RT_HAS_RESERVED_OBJECTS
     case BH_RT_TASK_ROLE_CAPABILITIES: return bh_reserved_run_child(&self);
 #endif
@@ -130,7 +133,7 @@ void _start(const bharat_user_startup_t *startup) {
     g_process_cap = (uint32_t)startup->bootstrap.self_process_cap;
 
     if (g_role == BH_RT_TASK_ROLE_SHARE || g_role == BH_RT_TASK_ROLE_GREEDY ||
-        g_role == BH_RT_TASK_ROLE_PRIVATE || g_role == BH_RT_TASK_ROLE_THREADS ||
+        g_role == BH_RT_TASK_ROLE_IDENTITY || g_role == BH_RT_TASK_ROLE_PRIVATE || g_role == BH_RT_TASK_ROLE_THREADS ||
         g_role == BH_RT_TASK_ROLE_RUNAWAY || g_role == BH_RT_TASK_ROLE_PERIODIC ||
         (BH_BUDGET_REQUIRED && g_role == BH_RT_TASK_ROLE_CALLS) ||
 #if defined(BH_RT_HAS_LOCK_TIME)

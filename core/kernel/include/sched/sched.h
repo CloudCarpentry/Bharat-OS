@@ -790,7 +790,13 @@ struct bh_process {
 
     // Ownership tracking
     uint32_t owner_core_id;
+    /* Names the program to others, and the incarnation of the service that it is (ADR-056).
+     * Counts up and is never given to another program before the next boot, also if a launch
+     * fails. fork() makes a program with its own, and exec() keeps it. */
     uint64_t object_id;
+    /* The service that its launcher started it as, or 0. Only BH_BOOTSTRAP_OP_LAUNCH and
+     * BH_PROCESS_OP_START set it, before the program runs, and nobody inherits it. */
+    uint32_t service_id;
 };
 
 // Scheduler Core

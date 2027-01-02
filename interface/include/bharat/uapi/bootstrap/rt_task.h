@@ -40,5 +40,7 @@
 #define BH_RT_TASK_ROLE_CALLS 16U
 /* Asks the sensor hub of a machine for its latest sample, again and again. Only where programs can. */
 #define BH_RT_TASK_ROLE_ASKS 17U
+/* Checks who the kernel says it is, see service_identity_check.h. */
+#define BH_RT_TASK_ROLE_IDENTITY 18U
 
 #endif

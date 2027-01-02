@@ -56,6 +56,9 @@ int cap_table_revoke(capability_table_t *t, uint32_t cap) {
     ++revoked;
     return 0;
 }
+#define BOOT_SESSION 0x1122334455667788ULL
+static uint64_t incarnation; /* that the kernel has to name */
+uint64_t bh_boot_session_id(void) { return BOOT_SESSION; }
 int ipc_endpoint_send(capability_table_t *t, uint32_t cap, const void *payload,
     uint32_t len, uint64_t timeout, uint32_t transferred, uint64_t rights) {
     assert(t == &table && cap == 1 && payload != user_payload && len == 4);
@@ -75,6 +78,8 @@ int ipc_endpoint_send_ex(capability_table_t *t, uint32_t cap, const void *payloa
     assert(provenance->sender_process_object_id == 5678);
     assert(provenance->sender_cspace_id == 42);
     assert(provenance->sender_owner_core == 2);
+    assert(provenance->boot_session_id == BOOT_SESSION);
+    assert(provenance->service_incarnation_id == incarnation);
     (void)timeout; (void)transferred; (void)rights;
     ++calls;
     return IPC_OK;
@@ -137,6 +142,13 @@ int main(void) {
     };
     ctx.regs.arg[0] = (uintptr_t)&send;
     assert(bh_sys_endpoint_send(&ctx).value == K_OK && calls == 1);
+    /* A program that was launched as a service is its own incarnation */
+    process.service_id = 7U;
+    incarnation = 5678U;
+    assert(bh_sys_endpoint_send(&ctx).value == K_OK && calls == 2);
+    process.service_id = 0U;
+    incarnation = 0U;
+    calls = 1;
     fail_copyin = true;
     assert(bh_sys_endpoint_send(&ctx).value == K_ERR_FAULT && calls == 1);
     fail_copyin = false;

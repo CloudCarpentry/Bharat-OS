@@ -921,7 +921,8 @@ static void ipc_endpoint_abandon(ipc_endpoint_t *ep) {
     spin_unlock(&ep->lock);
 }
 
-int ipc_endpoint_create(capability_table_t* table, uint32_t* out_send_cap, uint32_t* out_recv_cap) {
+static int endpoint_create(capability_table_t *table, cap_rights_mask_t receive_rights,
+                           uint32_t *out_send_cap, uint32_t *out_recv_cap) {
     if (!table || !out_send_cap || !out_recv_cap) {
         return IPC_ERR_INVALID;
     }
@@ -971,9 +972,7 @@ int ipc_endpoint_create(capability_table_t* table, uint32_t* out_send_cap, uint3
             return IPC_ERR_NO_SPACE;
         }
 
-        if (cap_table_grant(table, CAP_TYPE_ENDPOINT, obj_ref,
-                            CAP_RIGHT_ENDPOINT_RECEIVE | CAP_RIGHT_DELEGATE,
-                            out_recv_cap) != 0) {
+        if (cap_table_grant(table, CAP_TYPE_ENDPOINT, obj_ref, receive_rights, out_recv_cap) != 0) {
             cap_table_revoke(table, *out_send_cap);
             ipc_endpoint_abandon(ep);
             return IPC_ERR_NO_SPACE;
@@ -984,6 +983,16 @@ int ipc_endpoint_create(capability_table_t* table, uint32_t* out_send_cap, uint3
 
     mem_account_give_object(table->account, MEM_ACCOUNT_ENDPOINTS);
     return IPC_ERR_NO_SPACE;
+}
+
+int ipc_endpoint_create(capability_table_t *table, uint32_t *out_send_cap, uint32_t *out_recv_cap) {
+    return endpoint_create(table, CAP_RIGHT_ENDPOINT_RECEIVE | CAP_RIGHT_DELEGATE, out_send_cap,
+                           out_recv_cap);
+}
+
+int ipc_endpoint_create_bound(capability_table_t *table, uint32_t *out_send_cap,
+                              uint32_t *out_recv_cap) {
+    return endpoint_create(table, CAP_RIGHT_ENDPOINT_RECEIVE, out_send_cap, out_recv_cap);
 }
 
 /* Looks up the caller's capability as the CPU may use it that the caller is on. This may

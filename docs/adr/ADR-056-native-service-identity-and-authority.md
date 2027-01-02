@@ -2,7 +2,7 @@
 title: Native service identity, capability authority, and endpoint binding
 status: Accepted
 owner: Kernel and Services Working Group
-last_updated: 2026-12-31
+last_updated: 2027-01-02
 tags:
   - architecture
   - services
@@ -32,8 +32,9 @@ trust chain. The CAN manager is a consumer of this shared gap, not an
 appropriate place to invent a CAN-specific authority mechanism.
 
 Two designs were compared. Design B was approved on 2026-12-31 with the four
-additions below. Implementation has not started: it follows the real-time
-admission work of issue #1326.
+additions below. The identity part is implemented, see
+[What the kernel provides](#what-the-kernel-provides). The yes/no operation, the
+real checks in the services and the native qualification are not.
 
 ## Decision
 
@@ -69,8 +70,8 @@ the operation that consumes authority.
    `sender_process_object_id` on every message. It must never be reused within a
    boot, so a restarted service always has a new one. The launcher records the ID
    of the process it started, and services compare that record with the envelope.
-   Today the ID equals the process ID, which only counts up; from now on this is
-   a contract. The boot session must become a fresh value for each boot.
+   The ID equals the process ID, a 64-bit number that only counts up: this is a
+   contract. The boot session is a new value for each boot.
 2. **One yes/no operation for objects that services own.** A name registration or
    a service record is no kernel object, so no kernel operation consumes its
    authority. The operation answers whether a received capability names the same
@@ -106,6 +107,40 @@ to notice the revoke.
   capability it was made with. The service checks that capability again when the
   record is used, and drops the record if the check fails.
 - Each fast path that is adopted needs a test that revokes during its use.
+
+## What the kernel provides
+
+| Value | Source | Cannot be |
+|---|---|---|
+| Boot session | `bh_boot_session_init()`, once before the first process | 0, or chosen by a program |
+| Service incarnation | Object ID of the process, from a counter that never goes back | Used again within a boot |
+| Service ID | The holder of the launch authority, when it starts the program | Changed by the program, inherited by `fork` or kept after `exec` |
+| Service endpoint | Created for the process at its start, without the right to pass on receiving | Received from by another program |
+
+The receive envelope reports the **sender's** boot session and, if the sender was
+started as a service, the sender's incarnation. Both were 0 before, and the layout
+is the same. A process without a service ID, such as a Linux process, is reported
+without an incarnation. The values are read from the process object, so a program
+that copies the startup page or the memory of a service gains nothing.
+
+A service learns its own incarnation by sending itself a message. Giving it one in
+the startup page would change a permanent layout and needs a review.
+
+### How fresh the boot session is
+
+The first source that the board has is used. The kernel prints which one.
+
+| Source | Found on | May repeat |
+|---|---|---|
+| `BOOT_COUNTER` | No board yet. The hook is `hal_boot_counter_read()` | Only if the counter does |
+| `CPU_RANDOM` | x86 with `RDRAND` | With a probability of 1 in 2^64 for two boots |
+| `FIRMWARE_SEED` | Boards whose device tree has `/chosen/rng-seed` | If the firmware passes the same seed |
+| `WALL_CLOCK` | x86 without `RDRAND` | If the clock was set back or stands still |
+| `TIMER_ONLY` | Boards with none of these, such as the Cortex-M and ARM32 MPU targets | **Yes**: a board that starts in the same way each time can count the same |
+
+The value tells boots apart. It is not a secret and no key may be made from it. With
+`TIMER_ONLY`, do not rely on it to reject a record that was stored before a restart:
+such a board needs a boot counter in persistent memory first.
 
 ## Alternative considered
 
@@ -152,10 +187,9 @@ address, so object identities that may be disclosed would have to be added.
 
 ## Required kernel and service changes
 
-The kernel must bind a fresh boot-session identity and service
-incarnation to a launched process or endpoint. The current loader writes a
-constant boot-session value, while init's handoff counter does not reach the
-child's startup record or kernel IPC provenance. The current bootstrap
+The kernel binds the boot session, the service ID and the incarnation to the
+process that it starts, and init hands over that incarnation instead of its own
+count of attempts. The services do not compare it yet. The current bootstrap
 capability probe is process-owner-local and is not a cross-service authority
 query.
 
@@ -188,7 +222,7 @@ change another contributor's shared interfaces.
 - Services receive a capability with every request, so slots are reused often. A
   handle comes back after its slot was used 65,535 times. A service must drop a
   handle that it closed or that fails a check, and not keep it for later.
-- Until the design is implemented, the current permissive service
+- Until they are replaced, the current permissive service
   resolvers are blockers, not production adapters; native CAN registration,
   controller binding, authenticated frame exchange, and unauthorized-client
   rejection remain unqualified.

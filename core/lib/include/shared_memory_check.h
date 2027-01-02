@@ -23,6 +23,8 @@
 #define BH_SHARE_WAITS 60U /* turns in which the programs wait for each other in the kernel */
 #define BH_SHARE_TICKS 3000U
 #define BH_SHARE_RW (BH_VM_PROT_READ | BH_VM_PROT_WRITE)
+/* One copy each: the boot programs of the smallest board fill their 128 KiB */
+#define BH_SHARE_CALL __attribute__((unused, noinline))
 
 /* What the parent sends, with a capability or 0 */
 enum {
@@ -112,13 +114,13 @@ typedef struct {
     uint32_t event_cap;
 } bh_share_child_t;
 
-static inline bool bh_share_report(const bh_share_child_t *self, uint32_t type, int32_t status) {
+static BH_SHARE_CALL bool bh_share_report(const bh_share_child_t *self, uint32_t type, int32_t status) {
     const bh_bootstrap_service_event_t event = {.version = BH_BOOTSTRAP_SERVICE_ABI,
         .type = type, .status = status};
     return ipc_endpoint_send(self->event_cap, &event, sizeof(event), BH_SHARE_TICKS, 0, 0) == 0;
 }
 
-static inline bool bh_share_receive(const bh_share_child_t *self, uint32_t expected,
+static BH_SHARE_CALL bool bh_share_receive(const bh_share_child_t *self, uint32_t expected,
                                     uint32_t *out_cap) {
     uint32_t message = 0;
     uint32_t length = 0;
@@ -208,7 +210,7 @@ typedef struct {
 /* The step at which the other program gave up, or 0 */
 static int32_t bh_share_child_failed_step;
 
-static inline bool bh_share_child_says(const bh_share_parent_t *p, uint32_t step) {
+static BH_SHARE_CALL bool bh_share_child_says(const bh_share_parent_t *p, uint32_t step) {
     bh_bootstrap_service_event_t event = {0};
     uint32_t length = 0;
     if (ipc_endpoint_receive(p->event_cap, &event, sizeof(event), &length,
@@ -217,7 +219,7 @@ static inline bool bh_share_child_says(const bh_share_parent_t *p, uint32_t step
     return event.type == BH_BOOTSTRAP_EVENT_READY && event.status == (int32_t)step;
 }
 
-static inline bool bh_share_tell(const bh_share_parent_t *p, uint32_t message, uint32_t cap) {
+static BH_SHARE_CALL bool bh_share_tell(const bh_share_parent_t *p, uint32_t message, uint32_t cap) {
     if (cap != 0U) return bh_shared_send(p->send_cap, cap, &message, sizeof(message),
                                          BH_SHARE_TICKS) == 0;
     return ipc_endpoint_send(p->send_cap, &message, sizeof(message), BH_SHARE_TICKS, 0, 0) == 0;

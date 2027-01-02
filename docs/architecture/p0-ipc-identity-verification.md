@@ -158,8 +158,8 @@ Required individual commands:
    - **Single-Cap Role Mapping**: Transferred `CAP_TYPE_ENDPOINT` with `SEND` right mapped to `reply_send_cap` (`BH_IPC_ENVELOPE_F_REPLY_SEND_CAP`); other capability types mapped to `authority_cap`.
    - **Fault-Safe Rollback**: Immediate capability revocation on usercopy fault.
    - **Verification**: Host tests (`test_uapi_abi`, `test_ipc_transfer_lifetime`, `test_endpoint_usercopy`) and 5-target QEMU matrix (`ktest_ipc_envelope_run PASS` across x86_64, arm64, riscv64, arm32, riscv32).
-2. Provide trusted boot-session/process-incarnation/service identity from PM and
-   bootstrap. An uninitialized process generation, startup argv or request PID
+2. **[Kernel part RESOLVED in BH-SVC-AUTH-P0-001C]** Provide trusted
+   boot-session/process-incarnation/service identity from PM and bootstrap. An uninitialized process generation, startup argv or request PID
    cannot establish it. Authenticated privileged VM/supervisor RPC stays denied.
 3. Implement endpoint owner-core allocation/lifetime, close/cancel, release,
    copyout rollback and process-teardown integration. The shared endpoint pool
