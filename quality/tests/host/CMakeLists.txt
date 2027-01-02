@@ -1019,6 +1019,31 @@ add_dependencies(test_fat32 fat32_reference_fixtures)
 add_test(NAME host_test_fat32 COMMAND test_fat32 ${BH_FAT32_REF_DIR})
 set_tests_properties(host_test_fat32 PROPERTIES LABELS "storage;fat32;filesystem")
 
+# BH-STORAGE-P0-007A portable SD protocol, adapter and virtual card host tests.
+add_custom_target(sd_reference_fixtures
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/quality/tests/host/sd_fixture_gen.py
+            ${BH_FAT32_REF_DIR}
+    COMMENT "Generating independent SD metadata fixtures"
+)
+add_dependencies(sd_reference_fixtures fat32_reference_fixtures)
+add_executable(test_sd_protocol
+    ${CMAKE_SOURCE_DIR}/quality/tests/host/test_sd_protocol.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/sd/sd_protocol.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/sd/sd_block.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/sd/sd_virtual.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/fs/fat32/fat32.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/volume/volume.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/partition/partition.c
+)
+target_include_directories(test_sd_protocol PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+)
+target_compile_options(test_sd_protocol PRIVATE -UNDEBUG -Wall -Wextra)
+add_dependencies(test_sd_protocol sd_reference_fixtures)
+add_test(NAME host_test_sd_protocol COMMAND test_sd_protocol ${BH_FAT32_REF_DIR})
+set_tests_properties(host_test_sd_protocol PROPERTIES LABELS "storage;sd;fat32")
+
 add_executable(test_storage_power_loss
     test_storage_power_loss.c
     ${CMAKE_SOURCE_DIR}/core/stacks/storage/cache/cache.c
