@@ -58,7 +58,7 @@ static int virtual_master_xfer(i2c_controller_t *ctrl, i2c_msg_t *msgs, int num)
 
 static uint32_t virtual_functionality(i2c_controller_t *ctrl) {
     (void)ctrl;
-    return 0x00000001u;
+    return I2C_FUNC_TENBIT | I2C_FUNC_NOSTART | I2C_FUNC_STOP;
 }
 
 static int virtual_recover(i2c_controller_t *ctrl) {

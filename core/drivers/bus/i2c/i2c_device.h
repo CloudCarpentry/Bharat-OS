@@ -11,6 +11,7 @@ typedef struct i2c_device {
     uint16_t addr;
     char name[32];
     void *driver_data;
+    uint16_t generation; /* slot generation at creation; 0 = invalid/unbound */
 } i2c_device_t;
 
 #endif /* BHARATOS_I2C_DEVICE_H */

@@ -14,13 +14,18 @@
 
 /* i2c_device_t is defined in i2c_device.h, included via i2c_core.h */
 
-/* Registry state, caller may embed for static builds */
+/* Registry state, caller may embed for static builds.
+ * Generation counters make stale handles detectable without dynamic memory. */
 typedef struct {
     i2c_controller_t *controllers[BHARAT_I2C_MAX_CONTROLLERS];
-    i2c_device_t devices[BHARAT_I2C_MAX_DEVICES];
-    int num_controllers;
-    int num_devices;
-    int device_used[BHARAT_I2C_MAX_DEVICES]; /* 1 = in use */
+    uint16_t       gen_controllers[BHARAT_I2C_MAX_CONTROLLERS];
+
+    i2c_device_t   devices[BHARAT_I2C_MAX_DEVICES];
+    uint16_t       gen_devices[BHARAT_I2C_MAX_DEVICES];
+
+    int            num_controllers;
+    int            num_devices;
+    int            device_used[BHARAT_I2C_MAX_DEVICES]; /* 1 = in use */
 } i2c_registry_state_t;
 
 /* Initialize (or reset) a registry state provided by the caller.
