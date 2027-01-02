@@ -10,6 +10,10 @@ if (BHARAT_AUTOMOTIVE_PROFILE)
             ntp_packet.c
             ntp_timestamp.c
             ntp_client.c
+            ptp_packet.c
+            ptp_timestamp.c
+            ptp_engine.c
+            ptp_sim.c
         LIBS
             bharat_libruntime
             bharat_libipc
