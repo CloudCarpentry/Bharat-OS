@@ -1,6 +1,12 @@
 #include "bharat/stacks/media/audio/bh_pcm.h"
 
-#include <string.h>
+/* Local byte copy helpers keep this file independent of a C library. */
+static void bh_pcm_memzero(void *dst, size_t size) {
+    uint8_t *bytes = (uint8_t *)dst;
+    for (size_t i = 0u; i < size; ++i) {
+        bytes[i] = 0u;
+    }
+}
 
 static uint16_t bh_pcm_read_le16(const uint8_t *data) {
     return (uint16_t)((uint16_t)data[0] | ((uint16_t)data[1] << 8));
@@ -295,7 +301,7 @@ bh_audio_status_t bh_pcm_mix(int16_t *dst, size_t dst_capacity_frames,
     }
 
     const size_t channels = (size_t)config->channels;
-    memset(dst, 0, frames * channels * sizeof(int16_t));
+    bh_pcm_memzero(dst, frames * channels * sizeof(int16_t));
     for (size_t frame = 0u; frame < frames; ++frame) {
         for (size_t ch = 0u; ch < channels; ++ch) {
             int64_t sum = 0;

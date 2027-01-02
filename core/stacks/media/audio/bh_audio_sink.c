@@ -1,6 +1,20 @@
 #include "bharat/stacks/media/audio/bh_audio_sink.h"
 
-#include <string.h>
+/* Local byte copy helpers keep this file independent of a C library. */
+static void bh_sink_memcpy(void *dst, const void *src, size_t size) {
+    uint8_t *d = (uint8_t *)dst;
+    const uint8_t *s = (const uint8_t *)src;
+    for (size_t i = 0u; i < size; ++i) {
+        d[i] = s[i];
+    }
+}
+
+static void bh_sink_memzero(void *dst, size_t size) {
+    uint8_t *bytes = (uint8_t *)dst;
+    for (size_t i = 0u; i < size; ++i) {
+        bytes[i] = 0u;
+    }
+}
 
 bool bh_audio_sink_is_valid(const bh_audio_sink_t *sink) {
     if (sink == NULL || sink->ops == NULL) {
@@ -127,13 +141,13 @@ static bh_audio_status_t bh_sim_write(void *ctx, const int16_t *frames,
     if (first > accept) {
         first = accept;
     }
-    memcpy(sim->storage + sim->write_pos * channels, frames,
-           first * channels * sizeof(int16_t));
+    bh_sink_memcpy(sim->storage + sim->write_pos * channels, frames,
+                   first * channels * sizeof(int16_t));
     const size_t second = accept - first;
     if (second > 0u) {
-        memcpy(sim->storage,
-               frames + first * channels,
-               second * channels * sizeof(int16_t));
+        bh_sink_memcpy(sim->storage,
+                       frames + first * channels,
+                       second * channels * sizeof(int16_t));
     }
     sim->write_pos = (sim->write_pos + accept) % sim->capacity_frames;
     sim->count += accept;
@@ -207,7 +221,7 @@ bh_audio_status_t bh_audio_sink_sim_init(bh_audio_sink_sim_t *sim,
     if (sim == NULL || storage == NULL || capacity_frames == 0u) {
         return BH_AUDIO_ERR_INVALID_ARGUMENT;
     }
-    memset(sim, 0, sizeof(*sim));
+    bh_sink_memzero(sim, sizeof(*sim));
     sim->storage = storage;
     sim->capacity_frames = capacity_frames;
     sim->max_write_frames = max_write_frames;
@@ -246,12 +260,12 @@ bh_audio_status_t bh_audio_sink_sim_read(bh_audio_sink_sim_t *sim,
     if (first > take) {
         first = take;
     }
-    memcpy(dst, sim->storage + sim->read_pos * channels,
-           first * channels * sizeof(int16_t));
+    bh_sink_memcpy(dst, sim->storage + sim->read_pos * channels,
+                   first * channels * sizeof(int16_t));
     const size_t second = take - first;
     if (second > 0u) {
-        memcpy(dst + first * channels, sim->storage,
-               second * channels * sizeof(int16_t));
+        bh_sink_memcpy(dst + first * channels, sim->storage,
+                       second * channels * sizeof(int16_t));
     }
     sim->read_pos = (sim->read_pos + take) % sim->capacity_frames;
     sim->count -= take;

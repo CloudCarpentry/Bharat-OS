@@ -1,6 +1,20 @@
 #include "bharat/stacks/media/audio/bh_wav.h"
 
-#include <string.h>
+/* Local byte copy helpers keep this file independent of a C library. */
+static void bh_wav_memcpy(void *dst, const void *src, size_t size) {
+    uint8_t *d = (uint8_t *)dst;
+    const uint8_t *s = (const uint8_t *)src;
+    for (size_t i = 0u; i < size; ++i) {
+        d[i] = s[i];
+    }
+}
+
+static void bh_wav_memzero(void *dst, size_t size) {
+    uint8_t *bytes = (uint8_t *)dst;
+    for (size_t i = 0u; i < size; ++i) {
+        bytes[i] = 0u;
+    }
+}
 
 static uint16_t bh_wav_le16(const uint8_t *data) {
     return (uint16_t)((uint16_t)data[0] | ((uint16_t)data[1] << 8));
@@ -27,7 +41,7 @@ bh_audio_status_t bh_wav_decoder_init(bh_wav_decoder_t *decoder) {
     if (decoder == NULL) {
         return BH_AUDIO_ERR_INVALID_ARGUMENT;
     }
-    memset(decoder, 0, sizeof(*decoder));
+    bh_wav_memzero(decoder, sizeof(*decoder));
     decoder->state = BH_WAV_STATE_RIFF_HEADER;
     decoder->last_error = BH_AUDIO_OK;
     return BH_AUDIO_OK;
@@ -158,8 +172,8 @@ bh_audio_status_t bh_wav_decoder_write(bh_wav_decoder_t *decoder,
                 take = need;
             }
             if (take > 0u) {
-                memcpy(decoder->header_buf + decoder->header_fill,
-                       in + pos, take);
+                bh_wav_memcpy(decoder->header_buf + decoder->header_fill,
+                              in + pos, take);
                 decoder->header_fill =
                     (uint8_t)(decoder->header_fill + take);
                 pos += take;
@@ -194,8 +208,8 @@ bh_audio_status_t bh_wav_decoder_write(bh_wav_decoder_t *decoder,
                 take = need;
             }
             if (take > 0u) {
-                memcpy(decoder->chunk_buf + decoder->chunk_fill, in + pos,
-                       take);
+                bh_wav_memcpy(decoder->chunk_buf + decoder->chunk_fill,
+                              in + pos, take);
                 decoder->chunk_fill =
                     (uint8_t)(decoder->chunk_fill + take);
                 pos += take;
@@ -204,7 +218,7 @@ bh_audio_status_t bh_wav_decoder_write(bh_wav_decoder_t *decoder,
             if (decoder->chunk_fill < 8u) {
                 goto finish;
             }
-            memcpy(decoder->chunk_id, decoder->chunk_buf, 4u);
+            bh_wav_memcpy(decoder->chunk_id, decoder->chunk_buf, 4u);
             const uint32_t chunk_size =
                 bh_wav_le32(decoder->chunk_buf + 4u);
             if ((uint64_t)chunk_size >
@@ -254,8 +268,8 @@ bh_audio_status_t bh_wav_decoder_write(bh_wav_decoder_t *decoder,
                     take = (size_t)decoder->chunk_remaining;
                 }
                 if (take > 0u) {
-                    memcpy(decoder->fmt_buf + decoder->fmt_fill, in + pos,
-                           take);
+                    bh_wav_memcpy(decoder->fmt_buf + decoder->fmt_fill,
+                                  in + pos, take);
                     decoder->fmt_fill =
                         (uint8_t)(decoder->fmt_fill + take);
                     pos += take;

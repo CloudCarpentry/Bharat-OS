@@ -1,6 +1,20 @@
 #include "bharat/stacks/media/audio/bh_audio_playback.h"
 
-#include <string.h>
+/* Local byte copy helpers keep this file independent of a C library. */
+static void bh_playback_memcpy(void *dst, const void *src, size_t size) {
+    uint8_t *d = (uint8_t *)dst;
+    const uint8_t *s = (const uint8_t *)src;
+    for (size_t i = 0u; i < size; ++i) {
+        d[i] = s[i];
+    }
+}
+
+static void bh_playback_memzero(void *dst, size_t size) {
+    uint8_t *bytes = (uint8_t *)dst;
+    for (size_t i = 0u; i < size; ++i) {
+        bytes[i] = 0u;
+    }
+}
 
 static void bh_playback_reset_ring(bh_audio_playback_t *playback) {
     playback->read_pos = 0u;
@@ -19,13 +33,13 @@ static void bh_playback_ring_write(bh_audio_playback_t *playback,
     if (first > frames) {
         first = frames;
     }
-    memcpy(playback->storage + playback->write_pos * channels, src,
-           first * channels * sizeof(int16_t));
+    bh_playback_memcpy(playback->storage + playback->write_pos * channels, src,
+                       first * channels * sizeof(int16_t));
     const size_t second = frames - first;
     if (second > 0u) {
-        memcpy(playback->storage,
-               src + first * channels,
-               second * channels * sizeof(int16_t));
+        bh_playback_memcpy(playback->storage,
+                           src + first * channels,
+                           second * channels * sizeof(int16_t));
     }
     playback->write_pos =
         (playback->write_pos + frames) % playback->capacity_frames;
@@ -67,7 +81,7 @@ bh_audio_status_t bh_audio_playback_init(
     if (playback == NULL || cfg == NULL) {
         return BH_AUDIO_ERR_INVALID_ARGUMENT;
     }
-    memset(playback, 0, sizeof(*playback));
+    bh_playback_memzero(playback, sizeof(*playback));
     playback->state = BH_AUDIO_PLAYBACK_STOPPED;
     playback->last_error = BH_AUDIO_OK;
     if (cfg->ring_storage == NULL || cfg->ring_capacity_frames == 0u ||
