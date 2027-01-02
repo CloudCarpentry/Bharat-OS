@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bharat-os.example/schemas/app-package-manifest-v1.schema.json",
+  "title": "Draft Bharat-OS application package manifest v1 (bharat.pkg/v1)",
+  "description": "Draft schema for review. Not a permanent package standard.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "name",
+    "version",
+    "publisher",
+    "entry_point",
+    "entry_sha256",
+    "target",
+    "min_os_version"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "id": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 127,
+      "pattern": "^[a-z0-9_-]+(\\.[a-z0-9_-]+)+$"
+    },
+    "name": { "type": "string", "minLength": 1, "maxLength": 127 },
+    "version": {
+      "type": "string",
+      "maxLength": 31,
+      "pattern": "^(0|[1-9][0-9]{0,8})(\\.(0|[1-9][0-9]{0,8})){0,2}$"
+    },
+    "publisher": { "type": "string", "minLength": 1, "maxLength": 127 },
+    "entry_point": { "type": "string", "minLength": 1, "maxLength": 255 },
+    "entry_sha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["arch", "personality"],
+      "properties": {
+        "arch": {
+          "enum": ["x86_64", "arm64", "riscv64", "arm32", "riscv32"]
+        },
+        "personality": {
+          "enum": ["native", "linux", "android"]
+        }
+      }
+    },
+    "min_os_version": {
+      "type": "string",
+      "maxLength": 31,
+      "pattern": "^(0|[1-9][0-9]{0,8})(\\.(0|[1-9][0-9]{0,8})){0,2}$"
+    },
+    "min_abi_version": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+    "assets": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "sha256"],
+        "properties": {
+          "path": { "type": "string", "minLength": 1, "maxLength": 255 },
+          "sha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" },
+          "size_bytes": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "dependencies": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 127,
+            "pattern": "^[a-z0-9_-]+(\\.[a-z0-9_-]+)+$"
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 31,
+            "pattern": "^(0|[1-9][0-9]{0,8})(\\.(0|[1-9][0-9]{0,8})){0,2}$"
+          }
+        }
+      }
+    },
+    "permissions": {
+      "type": "array",
+      "maxItems": 24,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "network", "storage", "display", "sensors", "mmu", "can",
+          "actuator", "power", "accelerator", "crypto", "ipc", "hmem",
+          "process_manage", "fault_domain_manage"
+        ]
+      }
+    },
+    "requirements": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "memory_profile": {
+          "enum": ["any", "mpu_only", "mmu_lite", "mmu_full"]
+        },
+        "memory_bytes": { "type": "integer", "minimum": 0 },
+        "capabilities": {
+          "type": "array",
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "console.write", "ipc.call", "time.monotonic", "vm.map",
+              "crypto.sha256", "storage.read", "display.present", "hmem.alloc"
+            ]
+          }
+        }
+      }
+    }
+  }
+}
