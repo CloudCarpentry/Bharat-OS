@@ -47,3 +47,6 @@ Events emitted by the driver core (e.g., `ADDED`, `REMOVED`, `CHANGED`, `FAULT`)
 
 ## Build and Profile Gating
 Driver sub-systems must be isolated using CMake flags (e.g., `BHARAT_ENABLE_GPIO`, `BHARAT_ENABLE_USB`). This prevents bloat in tiny edge profiles while enabling rich features on full profiles.
+
+## GPIO and Pin Control
+See [GPIO, Pin Ownership, Interrupt and Debounce Framework](drivers/gpio-pin-framework.md) for the bounded GPIO controller, pin ownership, pinctrl, event, debounce and virtual controller contracts.
