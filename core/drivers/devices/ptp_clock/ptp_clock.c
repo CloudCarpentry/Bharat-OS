@@ -1,5 +1,4 @@
 #include "drivers/ptp_clock.h"
-#include <string.h>
 
 static bh_ptp_clock_backend_t g_backend;
 static bh_ptp_clock_backend_t g_sim_backend;
@@ -11,7 +10,7 @@ static bh_ptp_clock_status_t sim_discover(void *ctx,
                                           bh_ptp_clock_capabilities_t *out) {
     (void)ctx;
     if (!out) return BH_PTP_CLOCK_ERROR;
-    memset(out, 0, sizeof(*out));
+    *out = (bh_ptp_clock_capabilities_t){0};
     out->hardware_timestamping = true;
     out->cross_timestamp = true;
     out->nic_device_id = 0u;
@@ -49,7 +48,7 @@ static bh_ptp_clock_status_t sim_cross(void *ctx,
 }
 
 void bh_ptp_clock_set_backend(const bh_ptp_clock_backend_t *backend) {
-    memset(&g_backend, 0, sizeof(g_backend));
+    g_backend = (bh_ptp_clock_backend_t){0};
     if (backend) g_backend = *backend;
 }
 
@@ -60,14 +59,14 @@ bh_ptp_clock_status_t bh_ptp_clock_discover(bh_ptp_clock_capabilities_t *out) {
 
 bh_ptp_clock_status_t bh_ptp_clock_get_time(bh_ptp_clock_timestamp_t *out) {
     if (!out) return BH_PTP_CLOCK_ERROR;
-    memset(out, 0, sizeof(*out));
+    *out = (bh_ptp_clock_timestamp_t){0};
     if (!g_backend.get_timestamp) return BH_PTP_CLOCK_UNSUPPORTED;
     return g_backend.get_timestamp(g_backend.context, out);
 }
 
 bh_ptp_clock_status_t bh_ptp_clock_get_quality(bh_ptp_clock_quality_t *out) {
     if (!out) return BH_PTP_CLOCK_ERROR;
-    memset(out, 0, sizeof(*out));
+    *out = (bh_ptp_clock_quality_t){0};
     if (!g_backend.get_quality) return BH_PTP_CLOCK_UNSUPPORTED;
     return g_backend.get_quality(g_backend.context, out);
 }
@@ -75,7 +74,7 @@ bh_ptp_clock_status_t bh_ptp_clock_get_quality(bh_ptp_clock_quality_t *out) {
 bh_ptp_clock_status_t bh_ptp_clock_cross_timestamp(
     bh_ptp_clock_timestamp_t *device, uint64_t *monotonic_ns) {
     if (!device || !monotonic_ns) return BH_PTP_CLOCK_ERROR;
-    memset(device, 0, sizeof(*device));
+    *device = (bh_ptp_clock_timestamp_t){0};
     if (!g_backend.cross_timestamp) return BH_PTP_CLOCK_UNSUPPORTED;
     return g_backend.cross_timestamp(g_backend.context, device, monotonic_ns);
 }
@@ -83,7 +82,7 @@ bh_ptp_clock_status_t bh_ptp_clock_cross_timestamp(
 void bh_ptp_clock_sim_init(uint64_t fixed_seconds, uint32_t fixed_nanoseconds,
                            uint64_t uncertainty_ns) {
     if (fixed_nanoseconds >= 1000000000u) return;
-    memset(&g_sim_backend, 0, sizeof(g_sim_backend));
+    g_sim_backend = (bh_ptp_clock_backend_t){0};
     g_sim_backend.context = NULL;
     g_sim_backend.discover = sim_discover;
     g_sim_backend.get_timestamp = sim_timestamp;
