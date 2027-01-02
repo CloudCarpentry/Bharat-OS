@@ -7,13 +7,10 @@ cpu: CPU.RiscV32 @ sysbus
     hartId: 0
     timeProvider: clint
 
-// 250 KiB Application-Usable SRAM (0x00200000 .. 0x0023E800)
+// 256 KiB Physical SRAM (0x00200000 .. 0x00240000); top 6 KiB (0x0023E800..0x00240000)
+// is BootROM-reserved at link time (Renode MappedMemory requires 4 KiB-aligned size).
 sram: Memory.MappedMemory @ sysbus 0x00200000
-    size: 0x0003E800
-
-// 6 KiB BootROM-Reserved SRAM (0x0023E800 .. 0x00240000)
-bootrom_reserved: Memory.MappedMemory @ sysbus 0x0023E800
-    size: 0x00001800
+    size: 0x00040000
 
 // Core-local timer provider for Renode RV32 CPU
 clint: IRQControllers.CoreLevelInterruptor @ sysbus 0x02000000
