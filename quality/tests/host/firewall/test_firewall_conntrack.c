@@ -35,7 +35,7 @@ static void test_tcp_handshake_and_ack_rule(void) {
     bh_fw_packet_t pkt;
 
     /* Forward SYN creates a flow in SYN_SEEN, not ESTABLISHED. */
-    size_t len = fw_build_ipv4_tcp(f, sizeof(f), 0, S4, D4, 40000, 80, BH_FW_TCP_SYN, 1000, 0);
+    size_t len = fw_build_ipv4_tcp(f, sizeof(f), 0, S4, D4, 40000, 80, BH_FW_TCP_SYN, 5000, 0);
     assert(bh_firewall_classify_frame(f, len, 1, BH_FW_DIR_FORWARD, &pkt) == BH_FW_OK);
     assert(bh_firewall_evaluate(fw, &pkt, 10, &res) == BH_FW_OK);
     assert(res.action == BH_FW_ACTION_ACCEPT && res.flow_new && res.flow_generation != 0);
@@ -48,7 +48,7 @@ static void test_tcp_handshake_and_ack_rule(void) {
     assert(info.packets_forward == 1);
 
     /* Reverse SYN+ACK advances to SYN_ACK_SEEN. */
-    len = fw_build_ipv4_tcp(f, sizeof(f), 0, D4, S4, 80, 40000, BH_FW_TCP_SYN | BH_FW_TCP_ACK, 2000, 1001);
+    len = fw_build_ipv4_tcp(f, sizeof(f), 0, D4, S4, 80, 40000, BH_FW_TCP_SYN | BH_FW_TCP_ACK, 2000, 5001);
     assert(bh_firewall_classify_frame(f, len, 1, BH_FW_DIR_FORWARD, &pkt) == BH_FW_OK);
     assert(bh_firewall_evaluate(fw, &pkt, 20, &res) == BH_FW_OK);
     assert(res.action == BH_FW_ACTION_ACCEPT && !res.flow_new && res.flow_generation == g1);
@@ -57,7 +57,7 @@ static void test_tcp_handshake_and_ack_rule(void) {
     assert(info.packets_reverse == 1);
 
     /* Forward ACK completes the handshake. */
-    len = fw_build_ipv4_tcp(f, sizeof(f), 0, S4, D4, 40000, 80, BH_FW_TCP_ACK, 1001, 2001);
+    len = fw_build_ipv4_tcp(f, sizeof(f), 0, S4, D4, 40000, 80, BH_FW_TCP_ACK, 5001, 2001);
     assert(bh_firewall_classify_frame(f, len, 1, BH_FW_DIR_FORWARD, &pkt) == BH_FW_OK);
     assert(bh_firewall_evaluate(fw, &pkt, 30, &res) == BH_FW_OK);
     assert(bh_firewall_flow_lookup(fw, &pkt, 30, &info) == BH_FW_OK);
@@ -154,7 +154,7 @@ static void test_quotas_and_exhaustion(void) {
     assert(res.action == BH_FW_ACTION_ACCEPT && res.flow_new && !res.flow_limit);
     uint64_t g_tcp = res.flow_generation;
 
-    len = fw_build_ipv4_tcp(f, sizeof(f), 0, S4, D4, 1001, 81, BH_FW_TCP_SYN, 2, 0);
+    len = fw_build_ipv4_tcp(f, sizeof(f), 0, S4, D4, 10001, 81, BH_FW_TCP_SYN, 2, 0);
     assert(bh_firewall_classify_frame(f, len, 1, BH_FW_DIR_FORWARD, &pkt) == BH_FW_OK);
     assert(bh_firewall_evaluate(fw, &pkt, 11, &res) == BH_FW_OK);
     assert(res.action == BH_FW_ACTION_ACCEPT && res.flow_limit && !res.flow_new);
