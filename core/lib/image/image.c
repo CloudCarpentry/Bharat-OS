@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 #include "image.h"
 #include "deflate.h"
+#if BH_IMAGE_ENABLE_JPEG && !defined(BH_IMAGE_JPEG_COMPILE)
+#include "jpeg.h"
+#endif
 
 /* The image library is freestanding; the program provides the heap. */
 void *malloc(size_t size);
@@ -11,6 +14,26 @@ static bh_image_status_t decode_png(const uint8_t *data, size_t size,
                                    bh_image_pixel_format_t requested,
                                    void *out_pixels, size_t out_size,
                                    bh_image_desc_t *out_desc);
+#endif
+
+#if BH_IMAGE_ENABLE_JPEG
+static bh_image_status_t decode_jpeg(const uint8_t *data, size_t size,
+                                    bh_image_pixel_format_t requested,
+                                    void *out_pixels, size_t out_size,
+                                    bh_image_desc_t *out_desc) {
+    bh_image_desc_t desc;
+    bh_image_status_t st = bh_jpeg_identify(data, size, NULL, &desc);
+    if (st != BH_IMAGE_OK) return st;
+    size_t ws_size = bh_jpeg_workspace_size(desc.width, desc.height);
+    if (ws_size == 0u) return BH_IMAGE_ERR_OVERFLOW;
+    void *workspace = malloc(ws_size);
+    if (workspace == NULL) return BH_IMAGE_ERR_BUFFER_TOO_SMALL;
+    st = bh_jpeg_decode(data, size, requested, out_pixels, out_size,
+                        workspace, ws_size, NULL, &desc);
+    free(workspace);
+    if (st == BH_IMAGE_OK && out_desc != NULL) *out_desc = desc;
+    return st;
+}
 #endif
 
 /* Freestanding-safe byte copy (avoids libc memcpy dependency). */
@@ -511,6 +534,14 @@ static bh_image_status_t identify_memory(const uint8_t *data, size_t size, bh_im
         return BH_IMAGE_OK;
     }
 #endif
+#if BH_IMAGE_ENABLE_JPEG
+    /* JPEG (baseline) */
+    if (size >= 2U && data[0] == 0xFFU && data[1] == 0xD8U) {
+        bh_image_status_t st = bh_jpeg_identify(data, size, NULL, out);
+        if (st == BH_IMAGE_OK) return BH_IMAGE_OK;
+        return st;
+    }
+#endif
     /* BMP */
     if (size >= 2U && data[0] == 'B' && data[1] == 'M') {
         if (size < 54U) return BH_IMAGE_ERR_TRUNCATED;
@@ -597,6 +628,11 @@ bh_image_status_t bh_image_decode(const void *data, size_t size,
     if (req == BH_IMAGE_FMT_UNKNOWN) req = desc.format;
 
     /* dispatch */
+#if BH_IMAGE_ENABLE_JPEG
+    if (size >= 2U && ((const uint8_t *)data)[0] == 0xFFU && ((const uint8_t *)data)[1] == 0xD8U) {
+        st = decode_jpeg((const uint8_t *)data, size, req, out_pixels, out_size, out_desc);
+    } else
+#endif
     if (size >= 2U && ((const uint8_t *)data)[0] == 'B' && ((const uint8_t *)data)[1] == 'M') {
         st = decode_bmp((const uint8_t *)data, size, req, out_pixels, out_size, out_desc);
     } else if (size >= 2U && ((const uint8_t *)data)[0] == 'P' && ((const uint8_t *)data)[1] == '6') {
