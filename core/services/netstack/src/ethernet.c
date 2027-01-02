@@ -2,6 +2,7 @@
 #include "checksum.h"
 #include "arp.h"
 #include "ipv4.h"
+#include "ipv6.h"
 //#include <stdio.h>
 
 // Assuming basic interface config locally for Phase 2:
@@ -44,8 +45,7 @@ int ethernet_rx(netbuf_t *nb) {
         case ETH_P_IP:
             return ipv4_rx(nb);
         case ETH_P_IPV6:
-            // Phase 2: IPv6 not supported yet. Ignore.
-            return 0;
+            return ipv6_rx(nb);
         default:
             return -1; // Unknown protocol
     }

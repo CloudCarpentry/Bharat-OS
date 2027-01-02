@@ -160,3 +160,38 @@ uint16_t net_csum_tcp_ipv4(const void *tcp_hdr_and_payload,
     sum = net_csum_partial(tcp_hdr_and_payload, tcp_len, sum);
     return net_csum_finalize(sum);
 }
+
+uint32_t net_csum_ipv6_pseudo_partial(const void *src_addr16,
+                                     const void *dst_addr16,
+                                     uint8_t next_header,
+                                     uint32_t l4_len,
+                                     uint32_t sum) {
+    const uint8_t *s = (const uint8_t *)src_addr16;
+    const uint8_t *d = (const uint8_t *)dst_addr16;
+    if (s) for (int i = 0; i < 16; i += 2) sum += ((uint32_t)s[i] << 8) | s[i+1];
+    if (d) for (int i = 0; i < 16; i += 2) sum += ((uint32_t)d[i] << 8) | d[i+1];
+    sum += (l4_len >> 16) & 0xFFFF;
+    sum += l4_len & 0xFFFF;
+    sum += next_header;
+    while (sum >> 16) sum = (sum & 0xFFFF) + (sum >> 16);
+    return sum;
+}
+
+uint16_t net_csum_udp_ipv6(const void *udp_hdr_and_payload,
+                           size_t udp_len,
+                           const void *src_addr16,
+                           const void *dst_addr16) {
+    uint32_t sum = net_csum_ipv6_pseudo_partial(src_addr16, dst_addr16, 17, (uint32_t)udp_len, 0);
+    sum = net_csum_partial(udp_hdr_and_payload, udp_len, sum);
+    uint16_t res = net_csum_finalize(sum);
+    return res == 0 ? 0xFFFF : res;
+}
+
+uint16_t net_csum_tcp_ipv6(const void *tcp_hdr_and_payload,
+                           size_t tcp_len,
+                           const void *src_addr16,
+                           const void *dst_addr16) {
+    uint32_t sum = net_csum_ipv6_pseudo_partial(src_addr16, dst_addr16, 6, (uint32_t)tcp_len, 0);
+    sum = net_csum_partial(tcp_hdr_and_payload, tcp_len, sum);
+    return net_csum_finalize(sum);
+}
