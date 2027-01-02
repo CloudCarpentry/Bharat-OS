@@ -91,6 +91,20 @@ endif()
 # ---------------------------------------------------------
 # Subdirectories that define specific libs
 # ---------------------------------------------------------
+# ---------------------------------------------------------
+# bharat_libbridge (Ethernet VLAN + L2 bridge)
+# ---------------------------------------------------------
+add_library(bharat_libbridge STATIC
+    bridge/vlan.c
+    bridge/bridge.c
+)
+target_include_directories(bharat_libbridge PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/bridge
+    ${CMAKE_CURRENT_SOURCE_DIR}/packet/include
+)
+target_link_libraries(bharat_libbridge PUBLIC bharat_freestanding)
+bharat_configure_userspace_library(bharat_libbridge)
+
 add_subdirectory(handle)
 add_subdirectory(elf)
 add_subdirectory(syscall)

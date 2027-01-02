@@ -4126,3 +4126,27 @@ target_include_directories(bench_audio PRIVATE
     ${CMAKE_SOURCE_DIR}/core/stacks/include)
 target_compile_options(bench_audio PRIVATE -Wall -Wextra -Werror)
 
+
+# BH-NET-P1-012A: VLAN + L2 bridge host tests
+set(BH_BRIDGE_SRCS
+    ${CMAKE_SOURCE_DIR}/core/lib/bridge/vlan.c
+    ${CMAKE_SOURCE_DIR}/core/lib/bridge/bridge.c
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/src/packet.c
+)
+set(BH_BRIDGE_INCLUDES
+    ${CMAKE_SOURCE_DIR}/core/lib/bridge
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/include
+)
+
+foreach(t test_vlan test_bridge test_bridge_fuzz test_fdb_lifecycle test_packet_ownership)
+    add_executable(${t}
+        ${CMAKE_SOURCE_DIR}/quality/tests/host/bridge/${t}.c
+        ${BH_BRIDGE_SRCS}
+    )
+    target_include_directories(${t} PRIVATE ${BH_BRIDGE_INCLUDES})
+    target_compile_options(${t} PRIVATE -UNDEBUG -Wall -Wextra)
+    add_test(NAME host_${t} COMMAND ${t})
+    set_tests_properties(host_${t} PROPERTIES LABELS "net;bridge" WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+endforeach()
+
+# ASan/UBSan handled by preset; ensure -fsanitize not duplicated here.
