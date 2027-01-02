@@ -45,3 +45,11 @@ This document defines the phased implementation plan for USB support in Bharat-O
 
 ### Phase U6: Gadget/Device Mode
 - Reserved for future implementation once host mode matures.
+
+### Phase U7: USB Hub Protocol and Multi-Device Topology (BH-USB-P1-007A)
+- Portable USB 2.0 hub descriptor parsing, hub/port status decoding, interrupt
+  change bitmap parsing, port power/reset/suspend request construction.
+- Bounded topology manager with root/external hubs, nested hubs, stable paths,
+  parent-child links, address ownership and duplicate prevention.
+- Deterministic hotplug lifecycle with debounce, reset, activation, removal,
+  overcurrent and retry handling. Host-tested only; no hardware qualification.
