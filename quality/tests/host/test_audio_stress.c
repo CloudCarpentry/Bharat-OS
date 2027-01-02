@@ -112,7 +112,7 @@ static void fuzz_wav_once(uint32_t *state, uint8_t *base, size_t base_size) {
         size = 12u;
         const uint32_t chunks = 1u + (rng_next(state) % 3u);
         for (uint32_t c = 0u; c < chunks && size + 16u <= sizeof(input); ++c) {
-            static const char ids[4][4] = {"fmt ", "data", "JUNK", "LIST"};
+            static const char *const ids[4] = {"fmt ", "data", "JUNK", "LIST"};
             const char *id = ids[rng_next(state) % 4u];
             const uint32_t body = rng_next(state) % 12u;
             if (size + 8u + body > sizeof(input)) {
