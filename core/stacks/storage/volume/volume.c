@@ -1,6 +1,6 @@
 #include "bharat/stacks/storage/volume.h"
 
-#include <string.h>
+#include <lib/base/string.h>
 
 bh_partition_status_t bh_volume_init(bh_volume_t *vol,
                                      bh_block_device_t *parent,

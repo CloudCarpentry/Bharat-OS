@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "bharat/stacks/storage/fs/fat32.h"
 
-#include <string.h>
+#include <lib/base/string.h>
 
 #if !BH_STORAGE_ENABLE_FAT32
 

@@ -151,7 +151,7 @@ QEMU and cross-compilation tools were not available in this environment.
 
 | Check | Command | Status |
 |---|---|---|
-| Host build/tests (512/4096 sectors, MBR/GPT, malformed, stress, performance) | `gcc -std=c11 -O2 -Wall -Wextra -Werror -Icore/stacks/include -o /tmp/test_fat32 quality/tests/host/test_fat32.c core/stacks/storage/fs/fat32/fat32.c core/stacks/storage/volume/volume.c core/stacks/storage/partition/partition.c && python3 quality/tests/host/fat32_image_gen.py /tmp/fat32_ref && /tmp/test_fat32 /tmp/fat32_ref` | PASS |
+| Host build/tests (512/4096 sectors, MBR/GPT, malformed, stress, performance) | `gcc -std=c11 -O2 -Wall -Wextra -Werror -Icore/stacks/include -Icore/kernel/include -o /tmp/test_fat32 quality/tests/host/test_fat32.c core/stacks/storage/fs/fat32/fat32.c core/stacks/storage/volume/volume.c core/stacks/storage/partition/partition.c && python3 quality/tests/host/fat32_image_gen.py /tmp/fat32_ref && /tmp/test_fat32 /tmp/fat32_ref` | PASS |
 | ASan + UBSan run | same sources with `-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer` and `ASAN_OPTIONS=detect_leaks=1` | PASS |
 | Deterministic malformed boot metadata fuzz | 100,000 iterations in `test_fat32.c` (`fuzz accepted=0 / 100000`) | PASS |
 | Randomized file-read and lifecycle operations | 10,000 iterations in `test_fat32.c` | PASS |

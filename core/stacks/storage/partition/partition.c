@@ -1,6 +1,6 @@
 #include "bharat/stacks/storage/partition.h"
 
-#include <string.h>
+#include <lib/base/string.h>
 
 /* ---- CRC32 ---- */
 static const uint32_t crc32_table[256] = {
