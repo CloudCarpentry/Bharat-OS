@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="768" viewBox="0 0 1024 768" role="img" aria-labelledby="title desc">
+  <title id="title">Bharat-OS GPIO framework data flow</title>
+  <desc id="desc">Limit switch, push button and digital sensor feed the Bharat-OS GPIO engine. The engine applies pin ownership, debounce, interrupts, event queue and validation before application control logic drives LED, relay control and device enable outputs.</desc>
+  <defs>
+    <style>
+      .bg { fill: #111417; }
+      .panel { fill: #171a1d; stroke: #2c333a; stroke-width: 3; }
+      .box { fill: #1d2226; stroke: #4a5563; stroke-width: 2.5; rx: 14; }
+      .core { fill: #16261c; stroke: #2f9e4f; stroke-width: 3; rx: 14; }
+      .wire { stroke: #7a8794; stroke-width: 3; fill: none; stroke-linecap: round; }
+      .t { fill: #f2f5f8; font-family: system-ui, "Segoe UI", Arial, sans-serif; font-size: 26px; font-weight: 500; text-anchor: middle; }
+      .tc { fill: #f2f5f8; font-family: system-ui, "Segoe UI", Arial, sans-serif; font-size: 28px; font-weight: 700; text-anchor: middle; }
+      .ts { fill: #f2f5f8; font-family: system-ui, "Segoe UI", Arial, sans-serif; font-size: 22px; font-weight: 500; text-anchor: middle; }
+    </style>
+  </defs>
+  <rect class="bg" width="1024" height="768"/>
+  <text x="30" y="38" fill="#f2f5f8" font-family="system-ui, 'Segoe UI', Arial, sans-serif" font-size="24" font-weight="700">Bharat-OS GPIO engine</text>
+  <rect class="panel" x="26" y="58" width="972" height="684" rx="18"/>
+
+  <!-- Top input boxes -->
+  <rect class="box" x="70" y="92" width="260" height="86"/>
+  <text class="t" x="200" y="146">Limit switch</text>
+  <rect class="box" x="380" y="92" width="260" height="86"/>
+  <text class="t" x="510" y="146">Push button</text>
+  <rect class="box" x="690" y="92" width="260" height="86"/>
+  <text class="t" x="820" y="146">Digital sensor</text>
+
+  <!-- Top wiring to engine -->
+  <path class="wire" d="M200 178 V214 H720 V254"/>
+  <path class="wire" d="M510 178 V254"/>
+  <path class="wire" d="M820 178 V214 H720"/>
+
+  <!-- Core engine -->
+  <rect class="core" x="244" y="254" width="536" height="84"/>
+  <text class="tc" x="512" y="305">Bharat-OS GPIO engine</text>
+
+  <path class="wire" d="M512 338 V382"/>
+
+  <!-- Framework services -->
+  <rect class="box" x="160" y="382" width="704" height="112"/>
+  <text class="ts" x="512" y="424" font-weight="700">Pin ownership · Debounce</text>
+  <text class="ts" x="512" y="464">Interrupts · Event queue · Validation</text>
+
+  <path class="wire" d="M512 494 V536"/>
+
+  <!-- Application -->
+  <rect class="box" x="280" y="536" width="464" height="74"/>
+  <text class="t" x="512" y="581">Application / control logic</text>
+
+  <!-- Bottom wiring -->
+  <path class="wire" d="M512 610 V648"/>
+  <path class="wire" d="M200 648 H820"/>
+  <path class="wire" d="M200 648 V676"/>
+  <path class="wire" d="M512 648 V676"/>
+  <path class="wire" d="M820 648 V676"/>
+
+  <!-- Output boxes -->
+  <rect class="box" x="70" y="676" width="260" height="50"/>
+  <text class="t" x="200" y="709" font-size="22">LED</text>
+  <rect class="box" x="380" y="676" width="260" height="50"/>
+  <text class="t" x="510" y="709" font-size="22">Relay control</text>
+  <rect class="box" x="690" y="676" width="260" height="50"/>
+  <text class="t" x="820" y="709" font-size="22">Device enable</text>
+</svg>

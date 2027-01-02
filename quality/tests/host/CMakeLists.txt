@@ -4309,3 +4309,6 @@ target_include_directories(bench_firewall PRIVATE ${BH_FIREWALL_INCLUDES})
 target_compile_options(bench_firewall PRIVATE -Wall -Wextra)
 
 # ASan/UBSan handled by preset; ensure -fsanitize not duplicated here.
+
+# BH-GPIO-P0-002A GPIO / pinctrl / event / debounce host tests
+add_subdirectory(${CMAKE_SOURCE_DIR}/quality/tests/gpio ${CMAKE_CURRENT_BINARY_DIR}/gpio)
