@@ -82,6 +82,11 @@ option(BHARAT_ENABLE_ZIP "Build secure ZIP archive reader" ON)
 if(BHARAT_ENABLE_ZIP)
     add_subdirectory(zip)
 endif()
+# Bounded native application package validation library.
+option(BHARAT_ENABLE_PKG "Build application package validation library" ON)
+if(BHARAT_ENABLE_ZIP AND BHARAT_ENABLE_PKG)
+    add_subdirectory(pkg)
+endif()
 
 # ---------------------------------------------------------
 # Subdirectories that define specific libs
