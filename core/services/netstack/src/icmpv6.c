@@ -1,5 +1,7 @@
 #include "icmpv6.h"
 #include "ipv6.h"
+#include "ipv6_route.h"
+#include "ndp.h"
 #include "checksum.h"
 #include "netbuf.h"
 #include <bharat/runtime/freestanding_string.h>
@@ -43,8 +45,33 @@ int icmpv6_rx(netbuf_t *nb, const ipv6_addr_t *src, const ipv6_addr_t *dst) {
         uint16_t seq = bnet_ntohs(icmph->un.echo.sequence);
         return icmpv6_send_echo_reply(nb, src, dst, id, seq);
     }
-    /* ignore others for now */
-    return 0;
+    switch (icmph->type) {
+        case 133: /* Router Solicitation */
+            return ndp_process_rs(nb, src, dst);
+        case 134: /* Router Advertisement */
+            return ndp_process_ra(nb, src, dst);
+        case 135: /* Neighbor Solicitation */
+            return ndp_process_ns(nb, src, dst);
+        case 136: /* Neighbor Advertisement */
+            return ndp_process_na(nb, src, dst);
+        case ICMPV6_PACKET_TOO_BIG: {
+            /* Only validated ICMPv6 feedback is allowed to shrink a PMTU. */
+            uint32_t mtu = bnet_ntohl(icmph->un.mtu);
+            if (mtu < IPV6_MIN_MTU) return 0;
+            const uint8_t *data = (const uint8_t *)netbuf_data(nb);
+            size_t len = netbuf_len(nb);
+            if (len < sizeof(icmpv6_hdr_t) + IPV6_HDR_LEN) return 0;
+            const uint8_t *quoted = data + sizeof(icmpv6_hdr_t);
+            if ((quoted[0] >> 4) != IPV6_VERSION) return 0;
+            ipv6_addr_t quoted_dst;
+            memcpy(quoted_dst.bytes, quoted + 24, 16);
+            (void)ipv6_route_apply_ptb(ipv6_route_default_table(),
+                                       &quoted_dst, 0u, mtu, 0u);
+            return 0;
+        }
+        default:
+            return 0;
+    }
 }
 
 int icmpv6_send_echo_reply(netbuf_t *nb, const ipv6_addr_t *src, const ipv6_addr_t *dst,

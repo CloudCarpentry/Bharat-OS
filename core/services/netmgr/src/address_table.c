@@ -58,6 +58,19 @@ netmgr_status_t netmgr_addr_remove(net_if_id_t if_id, net_af_t af, const uint8_t
     return NETMGR_STATUS_OK;
 }
 
+netmgr_status_t netmgr_addr_flush_iface(net_if_id_t if_id) {
+    if (if_id == NET_IF_ID_INVALID) {
+        return NETMGR_STATUS_ERR_INVAL;
+    }
+    for (int i = 0; i < NETMGR_MAX_ADDRESSES; i++) {
+        if (g_addresses[i].valid && g_addresses[i].if_id == if_id) {
+            g_addresses[i].valid = false;
+            g_addresses[i].if_id = NET_IF_ID_INVALID;
+        }
+    }
+    return NETMGR_STATUS_OK;
+}
+
 netmgr_addr_t* netmgr_addr_get(net_if_id_t if_id, net_af_t af, const uint8_t *addr, uint8_t prefix_len) {
     if (if_id == NET_IF_ID_INVALID || af == NET_AF_UNSPEC || !addr) return NULL;
 

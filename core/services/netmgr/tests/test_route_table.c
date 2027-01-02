@@ -224,6 +224,27 @@ static void test_slot_reuse_hygiene(void) {
     }
 }
 
+static void test_iface_flush(void) {
+    printf("  Running test_iface_flush...\n");
+    netmgr_route_table_init();
+    net_if_id_t if1 = 11;
+    net_if_id_t if2 = 12;
+    uint8_t v4d[4] = {10, 1, 0, 0};
+    uint8_t v4m[4] = {255, 255, 0, 0};
+    uint8_t v6d[16] = {0x20, 0x01, 0x0d, 0xb8, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    uint8_t v6m[16] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0};
+    assert(netmgr_route_add(if1, NET_AF_INET, v4d, v4m, NULL, 10) == NETMGR_STATUS_OK);
+    assert(netmgr_route_add(if2, NET_AF_INET6, v6d, v6m, NULL, 10) == NETMGR_STATUS_OK);
+    assert(netmgr_route_flush_iface(NET_IF_ID_INVALID) == NETMGR_STATUS_ERR_INVAL);
+    assert(netmgr_route_flush_iface(if1) == NETMGR_STATUS_OK);
+    uint8_t t4[4] = {10, 1, 2, 3};
+    uint8_t t6[16] = {0x20, 0x01, 0x0d, 0xb8, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+    assert(netmgr_route_lookup(NET_AF_INET, t4) == NULL);
+    assert(netmgr_route_lookup(NET_AF_INET6, t6) != NULL);
+    assert(netmgr_route_flush_iface(if2) == NETMGR_STATUS_OK);
+    assert(netmgr_route_lookup(NET_AF_INET6, t6) == NULL);
+}
+
 int main(void) {
     printf("Starting NET-P2-001 Route Table Hardening tests...\n");
 
@@ -234,6 +255,7 @@ int main(void) {
     test_invalid_address_families();
     test_capacity_limits();
     test_slot_reuse_hygiene();
+    test_iface_flush();
 
     printf("All NET-P2-001 tests passed successfully!\n");
     return 0;

@@ -17,6 +17,82 @@ int ndp_init(void) {
     return 0;
 }
 
+static int ndp_base_len(uint8_t type, size_t *base) {
+    switch (type) {
+        case 133: *base = 8u; return 0;
+        case 134: *base = 16u; return 0;
+        case 135:
+        case 136: *base = 24u; return 0;
+        default: return -1;
+    }
+}
+
+int ndp_validate_message(const uint8_t *data, size_t len) {
+    if (!data || len == 0u) return -1;
+    uint8_t type = data[0];
+    size_t base = 0;
+    if (ndp_base_len(type, &base) != 0) return -1;
+    if (len < base) return -1;
+    if (type == 135 || type == 136) {
+        ipv6_addr_t target;
+        memcpy(target.bytes, data + 8u, 16u);
+        if (ipv6_addr_is_multicast(&target) ||
+            ipv6_addr_is_unspecified(&target)) {
+            return -1;
+        }
+        if (type == 135 &&
+            (data[4] || data[5] || data[6] || data[7])) {
+            return -1;
+        }
+    }
+    size_t off = base;
+    while (off < len) {
+        if (off + 2u > len) return -1;
+        uint8_t opt_type = data[off];
+        uint8_t opt_len = data[off + 1u];
+        if (opt_len == 0u) return -1;
+        size_t opt_bytes = (size_t)opt_len * 8u;
+        if (opt_bytes < 8u || off + opt_bytes > len) return -1;
+        if (type == 135 && opt_type == 1u && opt_len != 1u) return -1;
+        if (type == 136 && opt_type == 2u && opt_len != 1u) return -1;
+        if (type == 133 && opt_type == 1u && opt_len != 1u) return -1;
+        if (type == 134 && opt_type == 3u) {
+            if (opt_len != 4u) return -1;
+            if (data[off + 2u] > 128u) return -1;
+        }
+        off += opt_bytes;
+    }
+    return (off == len) ? 0 : -1;
+}
+
+int ndp_message_target(const uint8_t *data, size_t len, ipv6_addr_t *target_out) {
+    if (!data || !target_out) return -1;
+    if (ndp_validate_message(data, len) != 0) return -1;
+    if (data[0] != 135 && data[0] != 136) return -1;
+    memcpy(target_out->bytes, data + 8u, 16u);
+    return 0;
+}
+
+int ndp_message_option_mac(const uint8_t *data, size_t len, uint8_t opt_type,
+                           uint8_t mac_out[6]) {
+    if (!data) return -1;
+    if (ndp_validate_message(data, len) != 0) return -1;
+    size_t off = 0;
+    if (ndp_base_len(data[0], &off) != 0) return -1;
+    while (off < len) {
+        uint8_t t = data[off];
+        uint8_t l = data[off + 1u];
+        size_t opt_bytes = (size_t)l * 8u;
+        if (t == opt_type) {
+            if (opt_bytes < 8u) return -1;
+            if (mac_out) memcpy(mac_out, data + off + 2u, 6u);
+            return 0;
+        }
+        off += opt_bytes;
+    }
+    return -1;
+}
+
 static int cache_find(const ipv6_addr_t *addr) {
     if (!addr) return -1;
     for (int i = 0; i < NDP_CACHE_SIZE; i++) {
@@ -125,6 +201,10 @@ int ndp_process_ns(netbuf_t *nb, const ipv6_addr_t *src, const ipv6_addr_t *dst)
     uint8_t *data = netbuf_data(nb);
     /* type check */
     if (data[0] != 135) return -1; /* NS */
+    if (ndp_validate_message(data, netbuf_len(nb)) != 0) return -1;
+    uint8_t ll_mac[6];
+    int has_ll = (ndp_message_option_mac(data, netbuf_len(nb), 1, ll_mac) == 0);
+    if (has_ll && ipv6_addr_is_unspecified(src)) return -1;
     /* target address at offset 8? Wait: type(1)+code(1)+cksum(2)+reserved(4)=8, target at 8, length 16 => 24. yes target at 8 */
     ipv6_addr_t target;
     memcpy(target.bytes, &data[8], 16);
@@ -150,6 +230,7 @@ int ndp_process_na(netbuf_t *nb, const ipv6_addr_t *src, const ipv6_addr_t *dst)
     if (netbuf_len(nb) < 24) return -1;
     uint8_t *data = netbuf_data(nb);
     if (data[0] != 136) return -1; /* NA */
+    if (ndp_validate_message(data, netbuf_len(nb)) != 0) return -1;
     ipv6_addr_t target;
     memcpy(target.bytes, &data[8], 16);
 
@@ -165,7 +246,11 @@ int ndp_process_na(netbuf_t *nb, const ipv6_addr_t *src, const ipv6_addr_t *dst)
 }
 
 int ndp_process_rs(netbuf_t *nb, const ipv6_addr_t *src, const ipv6_addr_t *dst) {
-    (void)nb; (void)src; (void)dst;
+    (void)src; (void)dst;
+    if (!nb) return -1;
+    uint8_t *data = netbuf_data(nb);
+    if (!data || data[0] != 133) return -1;
+    if (ndp_validate_message(data, netbuf_len(nb)) != 0) return -1;
     /* A host may respond with RA; not implemented fully. Accept. */
     return 0;
 }
@@ -176,6 +261,7 @@ int ndp_process_ra(netbuf_t *nb, const ipv6_addr_t *src, const ipv6_addr_t *dst)
     if (netbuf_len(nb) < 16) return -1;
     uint8_t *data = netbuf_data(nb);
     if (data[0] != 134) return -1; /* RA */
+    if (ndp_validate_message(data, netbuf_len(nb)) != 0) return -1;
     /* Parse prefix info options (type 3) */
     size_t off = 16; /* RA base: type,code,cksum,curhoplimit,m,o,routerlifetime,retrans,reachable */
     /* Actually RA header is 16 bytes? type(1) code(1) cksum(2) curhop(1) flags(1) routerlt(2) reachable(4) retrans(4)=16 */
@@ -199,7 +285,9 @@ int ndp_process_ra(netbuf_t *nb, const ipv6_addr_t *src, const ipv6_addr_t *dst)
             p.valid_lifetime = valid_lt;
             p.preferred_lifetime = pref_lt;
             p.valid = 1;
-            ndp_prefix_add(&p);
+            if (ndp_prefix_validate(&p) == 0) {
+                (void)ndp_prefix_add(&p);
+            }
         }
         off += optlen;
     }

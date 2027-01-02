@@ -10,6 +10,8 @@ set(NETSTACK_SRC
     src/icmpv6.c
     src/ipv4.c
     src/ipv6.c
+    src/ipv6_route.c
+    src/ipv6_udp.c
     src/ndp.c
     src/loopback.c
     src/main.c

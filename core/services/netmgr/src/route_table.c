@@ -176,6 +176,18 @@ netmgr_status_t netmgr_route_remove(net_af_t af, const uint8_t *dest, const uint
     return NETMGR_STATUS_ERR_NOTFOUND;
 }
 
+netmgr_status_t netmgr_route_flush_iface(net_if_id_t if_id) {
+    if (if_id == NET_IF_ID_INVALID) {
+        return NETMGR_STATUS_ERR_INVAL;
+    }
+    for (int i = 0; i < NETMGR_MAX_ROUTES; i++) {
+        if (g_routes[i].valid && g_routes[i].if_id == if_id) {
+            route_entry_reset(&g_routes[i]);
+        }
+    }
+    return NETMGR_STATUS_OK;
+}
+
 netmgr_route_t* netmgr_route_lookup(net_af_t af, const uint8_t *dest) {
     if (!dest) {
         return NULL;

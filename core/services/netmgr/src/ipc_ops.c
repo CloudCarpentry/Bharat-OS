@@ -34,9 +34,12 @@ void netmgr_op_create_iface(const netmgr_ipc_req_t *req, netmgr_ipc_res_t *res) 
 }
 
 void netmgr_op_delete_iface(const netmgr_ipc_req_t *req, netmgr_ipc_res_t *res) {
-    netmgr_neighbor_flush(req->u.delete_iface.if_id);
-    netmgr_driver_health_unregister(req->u.delete_iface.if_id);
-    res->status = netmgr_iface_delete(req->u.delete_iface.if_id);
+    net_if_id_t if_id = req->u.delete_iface.if_id;
+    netmgr_neighbor_flush(if_id);
+    netmgr_route_flush_iface(if_id);
+    netmgr_addr_flush_iface(if_id);
+    netmgr_driver_health_unregister(if_id);
+    res->status = netmgr_iface_delete(if_id);
 }
 
 void netmgr_op_set_admin_state(const netmgr_ipc_req_t *req, netmgr_ipc_res_t *res) {

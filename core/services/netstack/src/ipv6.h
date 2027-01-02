@@ -103,4 +103,27 @@ int ipv6_udp_verify_checksum(netbuf_t *nb, const ipv6_addr_t *src, const ipv6_ad
 #define ipv6_addr_equals(a, b) ipv6_addr_equal((a), (b))
 #define ipv6_addr_cmp(a, b) ipv6_addr_compare((a), (b))
 
+/* Explicit status/error values for the bounded IPv6 transport and routing path.
+ * Existing IPv6 helpers return -1 for malformed input, which equals IPV6_ERR_INVALID. */
+typedef enum {
+    IPV6_OK = 0,
+    IPV6_ERR_INVALID = -1,
+    IPV6_ERR_NOSPACE = -2,
+    IPV6_ERR_NOTFOUND = -3,
+    IPV6_ERR_NOROUTE = -4,
+    IPV6_ERR_SCOPE = -5,
+    IPV6_ERR_MTU = -6,
+    IPV6_ERR_NEIGHBOR = -7,
+    IPV6_ERR_CHECKSUM = -8,
+    IPV6_ERR_TRUNCATED = -9,
+    IPV6_ERR_TOO_LARGE = -10,
+    IPV6_ERR_QUEUE_FULL = -11,
+    IPV6_ERR_AGAIN = -12,
+    IPV6_ERR_ADDR = -13,
+    IPV6_ERR_IFACE = -14,
+    IPV6_ERR_LIMIT = -15,
+    IPV6_ERR_EXPIRED = -16,
+    IPV6_ERR_INUSE = -17
+} ipv6_status_t;
+
 #endif /* NETSTACK_IPV6_H */

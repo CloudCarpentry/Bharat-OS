@@ -2837,6 +2837,8 @@ add_executable(test_netstack_phase2
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmpv6.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv6.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv6_route.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv6_udp.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ndp.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
@@ -2865,6 +2867,8 @@ add_executable(test_ipv6_foundation
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmpv6.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv6.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv6_route.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv6_udp.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ndp.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
@@ -2884,6 +2888,79 @@ target_compile_definitions(test_ipv6_foundation PRIVATE BHARAT_HOST_TEST=1)
 add_test(NAME host_test_ipv6_foundation COMMAND test_ipv6_foundation)
 set_tests_properties(host_test_ipv6_foundation PROPERTIES LABELS "netstack;network;ipv6")
 
+set(BHARAT_IPV6_PATH_TEST_SRC
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/arp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/driver_virtio_adapter.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ethernet.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmpv6.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv6.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv6_route.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv6_udp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ndp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/src/packet.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/ipv6_vnet.c
+)
+
+add_executable(test_ipv6_udp_routing
+    ${CMAKE_SOURCE_DIR}/quality/tests/test_ipv6_udp_routing.c
+    ${BHARAT_IPV6_PATH_TEST_SRC}
+)
+target_include_directories(test_ipv6_udp_routing PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/include
+)
+target_compile_definitions(test_ipv6_udp_routing PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_ipv6_udp_routing PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_ipv6_udp_routing COMMAND test_ipv6_udp_routing)
+set_tests_properties(host_test_ipv6_udp_routing PROPERTIES
+    LABELS "netstack;network;ipv6;udp;routing"
+    TIMEOUT 120)
+
+add_executable(demo_ipv6_network
+    ${CMAKE_CURRENT_SOURCE_DIR}/demo_ipv6_network.c
+    ${BHARAT_IPV6_PATH_TEST_SRC}
+)
+target_include_directories(demo_ipv6_network PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/include
+)
+target_compile_definitions(demo_ipv6_network PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(demo_ipv6_network PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_demo_ipv6_network COMMAND demo_ipv6_network)
+set_tests_properties(host_demo_ipv6_network PROPERTIES
+    LABELS "netstack;network;ipv6;demo")
+
+add_executable(bench_netstack_ipv6
+    ${CMAKE_CURRENT_SOURCE_DIR}/bench_netstack_ipv6.c
+    ${BHARAT_IPV6_PATH_TEST_SRC}
+)
+target_include_directories(bench_netstack_ipv6 PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/include
+)
+target_compile_definitions(bench_netstack_ipv6 PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(bench_netstack_ipv6 PRIVATE -O2 -Wall -Wextra)
+
 # BH-NET-RUNTIME-001C1: VirtIO-Net driver hardening and explicit netstack backend
 add_executable(test_virtio_net
     drivers/test_virtio_net.c
@@ -2899,6 +2976,8 @@ add_executable(test_virtio_net
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmpv6.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv6.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv6_route.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv6_udp.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ndp.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c

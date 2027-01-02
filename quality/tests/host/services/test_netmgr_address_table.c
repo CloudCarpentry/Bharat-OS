@@ -29,6 +29,19 @@ int main() {
     assert(netmgr_addr_remove(test_if_id, NET_AF_UNSPEC, test_addr, test_prefix) == NETMGR_STATUS_ERR_NOTFOUND);
     assert(netmgr_addr_remove(test_if_id, test_af, NULL, test_prefix) == NETMGR_STATUS_ERR_NOTFOUND);
 
+    // Test 4: Flush all addresses owned by one interface.
+    netmgr_addr_table_init();
+    uint8_t addr1[4] = {10, 0, 0, 1};
+    uint8_t addr2[4] = {10, 0, 0, 2};
+    assert(netmgr_addr_add(1, NET_AF_INET, addr1, 24) == NETMGR_STATUS_OK);
+    assert(netmgr_addr_add(2, NET_AF_INET, addr2, 24) == NETMGR_STATUS_OK);
+    assert(netmgr_addr_flush_iface(NET_IF_ID_INVALID) == NETMGR_STATUS_ERR_INVAL);
+    assert(netmgr_addr_flush_iface(1) == NETMGR_STATUS_OK);
+    assert(netmgr_addr_get(1, NET_AF_INET, addr1, 24) == NULL);
+    assert(netmgr_addr_get(2, NET_AF_INET, addr2, 24) != NULL);
+    assert(netmgr_addr_flush_iface(2) == NETMGR_STATUS_OK);
+    assert(netmgr_addr_get(2, NET_AF_INET, addr2, 24) == NULL);
+
     printf("All netmgr_addr_remove tests passed!\n");
     return 0;
 }

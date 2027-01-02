@@ -166,14 +166,15 @@ uint32_t net_csum_ipv6_pseudo_partial(const void *src_addr16,
                                      uint8_t next_header,
                                      uint32_t l4_len,
                                      uint32_t sum) {
-    const uint8_t *s = (const uint8_t *)src_addr16;
-    const uint8_t *d = (const uint8_t *)dst_addr16;
-    if (s) for (int i = 0; i < 16; i += 2) sum += ((uint32_t)s[i] << 8) | s[i+1];
-    if (d) for (int i = 0; i < 16; i += 2) sum += ((uint32_t)d[i] << 8) | d[i+1];
-    sum += (l4_len >> 16) & 0xFFFF;
-    sum += l4_len & 0xFFFF;
-    sum += next_header;
-    while (sum >> 16) sum = (sum & 0xFFFF) + (sum >> 16);
+    /* Keep the pseudo-header word orientation identical to
+     * net_csum_partial() so payload and pseudo-header accumulate the same
+     * way for correct RFC 8200 UDP/ICMPv6 checksums. */
+    if (src_addr16) sum = net_csum_partial(src_addr16, 16u, sum);
+    if (dst_addr16) sum = net_csum_partial(dst_addr16, 16u, sum);
+    sum += bnet_htons((uint16_t)((l4_len >> 16) & 0xFFFFu));
+    sum += bnet_htons((uint16_t)(l4_len & 0xFFFFu));
+    sum += bnet_htons((uint16_t)next_header);
+    while (sum >> 16) sum = (sum & 0xFFFFu) + (sum >> 16);
     return sum;
 }
 
