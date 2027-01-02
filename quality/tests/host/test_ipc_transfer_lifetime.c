@@ -10,6 +10,8 @@
 #include "ipc/mk_proto.h"
 #include "mm/mem_account.h"
 #include "time/ktime.h"
+#include <bharat/uapi/syscall_args.h>
+#include "syscall/usercopy.h"
 
 static uint32_t test_core;
 static size_t live_allocations;
@@ -40,6 +42,12 @@ void *kmalloc(size_t size) {
         void *result = malloc(size);
         if (result != NULL) ++live_allocations;
         return result;
+}
+/* A request at address 0 stands for one that cannot be read */
+bh_status_t bh_copy_from_user(void *dst, const void *src_user, size_t len) {
+        if (src_user == NULL) return BH_ERR_INVALID_ARGUMENT; /* as for some addresses */
+        memcpy(dst, src_user, len);
+        return BH_OK;
 }
 void kfree(void *allocation) {
         if (allocation != NULL) --live_allocations;
@@ -594,7 +602,106 @@ static void test_notifications(void) {
         assert(cap_table_destroy(table) == K_OK && live_allocations == 0U);
 }
 
+static kstatus_t ask_same(capability_table_t *table, uint32_t own, uint32_t presented, uint64_t rights) {
+    const bh_cap_same_object_t request = {.version = BH_CAP_SAME_OBJECT_VERSION,
+        .struct_size = sizeof(request), .presented_cap = presented, .required_rights = rights};
+    return cap_same_object_invoke(table, table->owner_pid, own, (uintptr_t)&request, 0U);
+}
+
+/* Every yes and every no of BH_CAP_OP_SAME_OBJECT */
+static void test_same_object(void) {
+    const uint64_t send = CAP_RIGHT_ENDPOINT_SEND, receive = CAP_RIGHT_ENDPOINT_RECEIVE;
+    const uint64_t manage = CAP_RIGHT_PROCESS_MANAGE;
+    capability_table_t *service = cap_table_create();
+    capability_table_t *client = cap_table_create();
+    uint32_t own_send, own, other_send, other, first, second, process[3], memory, executable;
+    assert(service != NULL && client != NULL);
+    service->owner_pid = 7U;
+    assert(ipc_endpoint_create(service, &own_send, &own) == IPC_OK);
+    assert(ipc_endpoint_create(service, &other_send, &other) == IPC_OK);
+    assert(cap_table_grant(service, CAP_TYPE_PROCESS, 0x1000U, manage | CAP_RIGHT_QUERY, &process[0]) == 0);
+    assert(cap_table_grant(service, CAP_TYPE_PROCESS, 0x1000U, CAP_RIGHT_QUERY, &process[1]) == 0);
+    assert(cap_table_grant(service, CAP_TYPE_PROCESS, 0x2000U, manage, &process[2]) == 0);
+    assert(cap_table_grant(service, CAP_TYPE_MEMORY, 0x1000U, CAP_RIGHT_MEMORY_MAP, &memory) == 0);
+    assert(cap_table_grant(service, CAP_TYPE_EXECUTABLE, 0x1000U, CAP_RIGHT_EXECUTE, &executable) == 0);
+
+    /* Yes: the same object, and the presented capability has all the rights */
+    assert(ask_same(service, own, own_send, send) == K_OK);
+    assert(ask_same(service, own_send, own, receive) == K_OK);
+    assert(ask_same(service, own, own, receive) == K_OK);
+    assert(ask_same(service, process[1], process[0], manage) == K_OK);
+    assert(ask_same(service, process[0], process[1], CAP_RIGHT_QUERY) == K_OK);
+
+    /* No, always the same one */
+    assert(ask_same(service, own, other_send, send) == K_ERR_DENIED);          /* object */
+    assert(ask_same(service, process[0], process[2], manage) == K_ERR_DENIED);
+    assert(ask_same(service, own, own_send, receive) == K_ERR_DENIED);         /* rights */
+    assert(ask_same(service, own, own_send, send | receive) == K_ERR_DENIED);
+    assert(ask_same(service, process[0], process[1], manage) == K_ERR_DENIED);
+    assert(ask_same(service, own, process[0], send) == K_ERR_DENIED);          /* type */
+    assert(ask_same(service, process[0], memory, manage) == K_ERR_DENIED);     /* the same number */
+    assert(ask_same(service, own, 0U, send) == K_ERR_DENIED);                  /* unknown */
+    assert(ask_same(service, own, UINT32_MAX, send) == K_ERR_DENIED);
+    assert(ask_same(service, own, own_send + (1U << BH_CAP_GEN_SHIFT), send) == K_ERR_DENIED);
+
+    /* What a client got and passed on again is as good, until the service takes it back */
+    assert(cap_table_delegate(service, client, own_send, send | CAP_RIGHT_DELEGATE, &first) == 0);
+    assert(cap_table_delegate(client, service, first, send, &second) == 0);
+    assert(ask_same(service, own, second, send) == K_OK);
+    assert(ask_same(service, own, second, CAP_RIGHT_DELEGATE) == K_ERR_DENIED);
+    assert(cap_table_revoke(client, first) == 0);
+    assert(ask_same(service, own, second, send) == K_ERR_DENIED);              /* revoked */
+    for (uint32_t i = 0;; ++i) { /* until its slot is used again */
+        assert(i < BH_CAP_MAX_SLOTS && cap_table_delegate(service, service, own_send, send, &first) == 0);
+        if (bh_cap_index(first) == bh_cap_index(second)) break;
+    }
+    assert(first != second);
+    assert(ask_same(service, own, first, send) == K_OK);
+    assert(ask_same(service, own, second, send) == K_ERR_DENIED);
+
+    /* A revoke that a CPU has not confirmed yet */
+    capability_entry_t *entry = cap_table_find(service, first);
+    entry->state = CAP_STATE_REVOKING;
+    assert(ask_same(service, own, first, send) == K_ERR_DENIED);
+    assert(ask_same(service, first, own_send, send) == K_ERR_CAP_INVALID);
+    entry->state = CAP_STATE_LIVE;
+
+    /* The caller's own capability, or its request, is not in order */
+    assert(ask_same(service, 0U, own_send, send) == K_ERR_CAP_INVALID);
+    assert(ask_same(service, second, own_send, send) == K_ERR_CAP_INVALID);
+    assert(ask_same(service, memory, memory, CAP_RIGHT_MEMORY_MAP) == K_ERR_UNSUPPORTED);
+    assert(ask_same(service, executable, executable, CAP_RIGHT_EXECUTE) == K_ERR_UNSUPPORTED);
+    assert(ask_same(service, own, own_send, 0U) == K_ERR_INVALID_ARG);
+    assert(ask_same(service, own, own_send, send | manage) == K_ERR_INVALID_ARG);
+    assert(ask_same(service, own, own_send, 1ULL << 63) == K_ERR_INVALID_ARG);
+    const bh_cap_same_object_t good = {.version = BH_CAP_SAME_OBJECT_VERSION,
+        .struct_size = sizeof(good), .presented_cap = own_send, .required_rights = send};
+    assert(cap_same_object_invoke(service, 7U, own, (uintptr_t)&good, 0U) == K_OK);
+    assert(cap_same_object_invoke(service, 7U, own, (uintptr_t)&good, 1U) == K_ERR_INVALID_ARG);
+    assert(cap_same_object_invoke(service, 7U, own, 0U, 0U) == K_ERR_FAULT);
+    assert(cap_same_object_invoke(service, 8U, own, (uintptr_t)&good, 0U) == K_ERR_CAP_INVALID); /* not its table */
+    bh_cap_same_object_t bad = good;
+    bad.version = 2U;
+    assert(cap_same_object_invoke(service, 7U, own, (uintptr_t)&bad, 0U) == K_ERR_INVALID_ARG);
+    bad = good;
+    bad.struct_size = sizeof(bad) + 8U;
+    assert(cap_same_object_invoke(service, 7U, own, (uintptr_t)&bad, 0U) == K_ERR_INVALID_ARG);
+    bad = good;
+    bad.flags = 1U;
+    assert(cap_same_object_invoke(service, 7U, own, (uintptr_t)&bad, 0U) == K_ERR_INVALID_ARG);
+
+    /* Nobody can receive any more: two capabilities to nothing are not the same object */
+    assert(ask_same(service, other_send, other_send, send) == K_OK);
+    assert(cap_table_revoke(service, other) == 0);
+    assert(ask_same(service, other_send, other_send, send) != K_OK);
+
+    cap_table_destroy(client);
+    cap_table_destroy(service);
+    assert(live_allocations == 0U);
+}
+
 int main(void) {
+    test_same_object();
     test_notifications();
     test_endpoints_are_limited();
     test_authenticated_envelope_lifecycle();

@@ -110,6 +110,44 @@ kstatus_t cap_validate_and_pin(capability_table_t *table,
     return status;
 }
 
+kstatus_t cap_same_object(capability_table_t *table, const cap_same_object_request_t *req,
+                          cap_type_t *out_type, uint64_t *out_object) {
+    if (!table || !req || !out_type || !out_object) {
+        return K_ERR_INVALID_ARG;
+    }
+
+    const cap_validation_request_t own_req = {
+        .cap_id = req->own_cap, .expected_object_type = CAP_TYPE_NONE,
+        .requester_pid = req->requester_pid,
+    };
+    cap_validation_request_t presented_req = {
+        .cap_id = req->presented_cap, .required_rights = req->required_rights,
+        .requester_pid = req->requester_pid,
+    };
+    capability_entry_t *own = NULL;
+    capability_entry_t *presented = NULL;
+    kstatus_t status = K_ERR_DENIED;
+    spin_lock(&table->lock);
+    if (cap_validate_locked(table, &own_req, &own) != K_OK) {
+        status = K_ERR_CAP_INVALID;
+    } else if (own->type != CAP_TYPE_ENDPOINT && own->type != CAP_TYPE_PROCESS) {
+        status = K_ERR_UNSUPPORTED;
+    } else if (req->required_rights == 0U ||
+               !cap_transfer_rights_valid(own->type, req->required_rights)) {
+        status = K_ERR_INVALID_ARG;
+    } else {
+        presented_req.expected_object_type = own->type;
+        if (cap_validate_locked(table, &presented_req, &presented) == K_OK &&
+            presented->object_ref == own->object_ref) {
+            *out_type = own->type;
+            *out_object = own->object_ref;
+            status = K_OK;
+        }
+    }
+    spin_unlock(&table->lock);
+    return status;
+}
+
 void cap_unpin(capability_table_t *table, uint32_t pinned_slot) {
     if (!table || cap_table_entry(table, pinned_slot) == NULL) {
         return;

@@ -1065,6 +1065,8 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
     /* All else changes the CSpace, or something that has one owner */
     const kstatus_t at_home = cap_go_home(parent_table);
     if (at_home != K_OK) return at_home;
+    if (opcode == BH_CAP_OP_SAME_OBJECT)
+        return cap_same_object_invoke(parent_table, parent->process_id, (uint32_t)cap_id, arg0, arg1);
     capability_entry_t dispatch_cap;
     cap_validation_request_t dispatch_req = {
         .cap_id = (uint32_t)cap_id, .expected_object_type = CAP_TYPE_NONE,
