@@ -2205,6 +2205,25 @@ if(BHARAT_BUILD_HOST_TESTS)
         ${CMAKE_SOURCE_DIR}/interface/include)
     target_compile_options(bench_nvme_engine PRIVATE ${BHARAT_NVME_STRICT_FLAGS})
 
+    # BH-STORAGE-P0-006B integrated NVMe storage pipeline host test
+    add_executable(test_nvme_storage_integration
+        drivers/test_nvme_storage_integration.c
+        ${BHARAT_NVME_ENGINE_SOURCES}
+        ${CMAKE_SOURCE_DIR}/core/drivers/storage/nvme/nvme_block_device.c
+        ${CMAKE_SOURCE_DIR}/core/stacks/storage/partition/partition.c
+        ${CMAKE_SOURCE_DIR}/core/stacks/storage/volume/volume.c
+        ${CMAKE_SOURCE_DIR}/core/stacks/storage/fs/fat32/fat32.c)
+    target_include_directories(test_nvme_storage_integration PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/drivers/storage/nvme
+        ${CMAKE_SOURCE_DIR}/interface/include
+        ${CMAKE_SOURCE_DIR}/core/stacks/include
+        ${CMAKE_SOURCE_DIR}/core/kernel/include)
+    target_compile_definitions(test_nvme_storage_integration PRIVATE _FILE_OFFSET_BITS=64 _POSIX_C_SOURCE=200809L)
+    target_compile_options(test_nvme_storage_integration PRIVATE ${BHARAT_NVME_STRICT_FLAGS})
+    add_dependencies(test_nvme_storage_integration fat32_reference_fixtures)
+    add_test(NAME host_test_nvme_storage_integration COMMAND test_nvme_storage_integration ${BH_FAT32_REF_DIR})
+    set_tests_properties(host_test_nvme_storage_integration PROPERTIES LABELS "storage;nvme;integration")
+
     # I2C HID Host Tests
     add_executable(test_i2c_hid_probe drivers/test_i2c_hid_probe.c ${CMAKE_SOURCE_DIR}/core/drivers/input/i2c_hid/i2c_hid.c ${CMAKE_SOURCE_DIR}/core/drivers/bus/i2c/i2c_core.c ${CMAKE_SOURCE_DIR}/core/drivers/bus/i2c/i2c_registry.c)
     target_include_directories(test_i2c_hid_probe PRIVATE ${CMAKE_SOURCE_DIR}/core/drivers/input/i2c_hid ${CMAKE_SOURCE_DIR}/core/drivers/bus/i2c)

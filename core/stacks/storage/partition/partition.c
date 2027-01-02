@@ -453,7 +453,7 @@ static void decode_gpt_name(const uint8_t *raw, uint32_t entry_size, char *out) 
     size_t max_units = (entry_size >= 56U) ? (entry_size - 56U) / 2U : 0U;
     if (max_units > BH_GPT_MAX_NAME_UTF16_UNITS) max_units = BH_GPT_MAX_NAME_UTF16_UNITS;
     for (size_t i = 0; i < max_units; ++i) {
-        uint16_t cu = (uint16_t)raw[56 + i*2] | ((uint16_t)raw[56 + i*2 + 1] << 8);
+        uint16_t cu = (uint16_t)raw[56 + i*2] | (uint16_t)((uint32_t)raw[56 + i*2 + 1] << 8);
         if (cu == 0U) break;
         /* encode code point cu as UTF-8 (BMP only) */
         if (cu < 0x80U) {
