@@ -43,6 +43,14 @@ def find_renode_executable() -> Optional[Path]:
             if renode_sibling.is_file():
                 return renode_sibling
 
+    # Standard Linux install locations (matches tools/environment/setup.sh --with-renode)
+    for linux_candidate in (
+        Path.home() / ".local" / "opt" / "renode" / "renode",
+        Path("/opt/renode/renode"),
+    ):
+        if linux_candidate.is_file():
+            return linux_candidate
+
     # Standard Windows install locations
     for win_candidate in (
         r"C:\Program Files\Renode\bin\Renode.exe",

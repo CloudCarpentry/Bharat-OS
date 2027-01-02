@@ -27,7 +27,7 @@ jobs:
           persist-credentials: false
 
       - name: Install host test dependencies
-        run: python3 -m pip install pyyaml jsonschema jinja2 pytest
+        run: tools/environment/setup.sh --profile lint --profile test
 
       - name: Gate 1 - Validate ARIES v3.0 board manifest and target YAMLs
         run: |
@@ -113,11 +113,13 @@ jobs:
           persist-credentials: false
 
       - name: Install Renode and build tools
-        run: tools/environment/setup.sh --profile build --with-renode
+        run: |
+          tools/environment/setup.sh --profile build --with-renode
+          echo "RENODE_PATH=$HOME/.local/opt/renode/renode" >> "$GITHUB_ENV"
 
       - name: Run Renode smoke boot for ARIES v3.0
         run: |
           ./nirmaan doctor --profile renode
-          python3 tools/runners/runner_renode.py \
+          python3 tools/build.py all \
             --target-yaml delivery/targets/renode/riscv32_aries_v3_micro.yaml \
-            --smoke || echo "Renode execution status reported in evidence JSON"
+            --smoke
