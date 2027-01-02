@@ -165,7 +165,7 @@ void hal_init(void) {
 }
 
 void hal_tlb_flush(unsigned long long vaddr) {
-#if defined(BHARAT_ENABLE_MMU) && BHARAT_ENABLE_MMU
+#if !defined(BHARAT_RISCV_PRIV_MODE_M) && !defined(BHARAT_PROFILE_NONE)
   uintptr_t va = (uintptr_t)vaddr;
   __asm__ volatile("sfence.vma %0, x0" ::"r"(va) : "memory");
 #else

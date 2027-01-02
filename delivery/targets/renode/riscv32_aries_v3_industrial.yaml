@@ -2,7 +2,7 @@ name: riscv32_aries_v3_industrial
 kind: renode_target
 arch: riscv32
 board: aries_v3
-device_profile: micro
+device_profile: rtos
 personality_profile: native
 execution_profile: rt
 footprint_profile: micro_riscv32
@@ -14,11 +14,11 @@ implementation_maturity:
 userspace:
   runtime_model: direct
 build:
-  cmake_preset: riscv32-aries-v3-industrial
+  cmake_preset: riscv32-qemu-mmu-lite-headless
   cmake_defs:
     BHARAT_ARCH_FAMILY: RISCV32
     BHARAT_TARGET_BOARD: aries_v3
-    BHARAT_DEVICE_PROFILE: MICRO
+    BHARAT_DEVICE_PROFILE: RTOS
     BHARAT_PERSONALITY_PROFILE: NATIVE
     BHARAT_ISA_BASELINE: RV32IM
     BHARAT_MAX_CORES: 1
@@ -60,3 +60,4 @@ run:
   boot_artifact: kernel/kernel.elf
   serial:
   - uart0
+  smp: 1
