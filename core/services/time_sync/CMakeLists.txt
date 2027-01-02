@@ -7,6 +7,9 @@ if (BHARAT_AUTOMOTIVE_PROFILE)
             main.c
             drift.c
             quality.c
+            ntp_packet.c
+            ntp_timestamp.c
+            ntp_client.c
         LIBS
             bharat_libruntime
             bharat_libipc
