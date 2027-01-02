@@ -82,7 +82,6 @@ bharat_configure_userspace_library(bharat_libgfx)
 add_subdirectory(image)
 target_link_libraries(bharat_libgfx PUBLIC bharat_image)
 add_subdirectory(camera)
-target_link_libraries(bharat_libgfx PUBLIC bharat_camera)
 add_subdirectory(deflate)
 # Secure ZIP archive reader. Products without archive support compile it out.
 option(BHARAT_ENABLE_ZIP "Build secure ZIP archive reader" ON)

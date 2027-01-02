@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "camera.h"
 
-#include <math.h>
 #include <string.h>
 
 /* Avoid malloc dependency issues: freestanding declares malloc. */
