@@ -22,6 +22,7 @@ This directory is the **canonical home** for Bharat-OS storage and filesystem ar
 - [`roadmap.md`](roadmap.md): **future delivery sequence** and platform gates.
 - [`partition-and-volume.md`](partition-and-volume.md): MBR/GPT discovery and bounded block volumes (implemented, host-verified).
 - [`fat32-read-only-engine.md`](fat32-read-only-engine.md): read-only FAT32 engine, verification evidence, memory and performance report.
+- [`nvme-command-queue-engine.md`](nvme-command-queue-engine.md): portable NVMe command/queue/namespace engine, host simulator, verification and performance evidence (native binding still pending).
 
 ## Reading order
 
