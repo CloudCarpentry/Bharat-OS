@@ -482,9 +482,11 @@ foreach(img_test test_image_basic test_image_transforms test_image_malformed)
     add_executable(${img_test}
         ${CMAKE_SOURCE_DIR}/quality/tests/host/image/${img_test}.c
         ${CMAKE_SOURCE_DIR}/core/lib/image/image.c
+        ${CMAKE_SOURCE_DIR}/core/lib/deflate/deflate.c
     )
     target_include_directories(${img_test} PRIVATE
         ${CMAKE_SOURCE_DIR}/core/lib/image
+        ${CMAKE_SOURCE_DIR}/core/lib/deflate
         ${CMAKE_SOURCE_DIR}/core/lib/gfx
     )
     target_compile_options(${img_test} PRIVATE -Wall -Wextra)
