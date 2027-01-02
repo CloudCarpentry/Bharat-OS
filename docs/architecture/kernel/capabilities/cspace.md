@@ -56,6 +56,8 @@ A process has one table of slots (`capability_table_t`), not yet a tree of CNode
 - An entry never moves, so locators and links stay valid when the table grows. The table keeps its pages until the process ends.
 - A capability id holds the slot number + 1 in its low 16 bits, and the kernel goes straight to that slot. The format did not change.
 - The high 16 bits are the low half of the slot's generation, which rises when the slot is filled and when it is freed. 0 is left out, because it means no capability. The kernel counts in 32 bits, and locators compare all of them. A handle therefore comes back after its slot was used 65,535 times. A program must drop a handle that it closed or that fails, and not keep it for later.
+  - Such a handle can only name another capability of the **same program**. What the kernel keeps itself compares more: messages, parents and children use locators, and a working copy on another CPU is checked against its parent.
+  - Ruling it out for the program as well needs a wider handle. That would change the ABI and needs a review of its own.
 - An entry knows its neighbours in the list of its siblings, so it leaves the list without a search. With up to 1,020 children in one table, searches would add up when a process ends.
 - Use `cap_table_entry()` and `cap_table_slots()`. `entries[]` is only the first page.
 

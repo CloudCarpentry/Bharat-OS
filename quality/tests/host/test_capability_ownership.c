@@ -1536,6 +1536,74 @@ static bool is_read_only(uint32_t cpu, uint32_t cap) {
     return cap_memory_is_read_only(&entry);
 }
 
+// A program ends after a revoke of its capability did not finish. Nobody can repeat that revoke,
+// so the end of the program has to finish it: here and for those who got something from it.
+static void test_program_ends_after_unfinished_revoke(void) {
+    printf("Running the end of a program after an unfinished revoke...\n");
+    for (uint32_t pinned = 0U; pinned < 2U; ++pinned) { // its own entry, or what it lent
+        setup_host_test_environment();
+        g_object_frees = 0;
+        capability_table_t *program = cap_table_create();
+        bh_memory_request_t request = {.version = BH_MEMORY_ABI_VERSION,
+                                       .struct_size = sizeof(request), .length = PAGE_SIZE};
+        bh_memory_result_t made = {0};
+        uint32_t lent = 0, pin = 0;
+        assert(program != NULL);
+        assert(bh_memory_object_create(program, (uintptr_t)&request, (uintptr_t)&made) == K_OK);
+        assert(cap_table_delegate(program, &g_mock_cap_tables[0], made.memory_cap, SHARE_RIGHTS,
+                                  &lent) == 0);
+        capability_table_t *table = pinned == 0U ? program : &g_mock_cap_tables[0];
+        const cap_validation_request_t use = {.cap_id = pinned == 0U ? made.memory_cap : lent,
+            .expected_object_type = CAP_TYPE_MEMORY, .required_rights = CAP_RIGHT_MEMORY_MAP};
+        assert(cap_validate_and_pin(table, &use, NULL, &pin) == K_OK);
+        assert(cap_table_revoke(program, made.memory_cap) == K_ERR_TIMEOUT);
+        assert(!usable(0, lent) && g_object_frees == 0U);
+
+        assert(cap_table_destroy(program) == K_ERR_TIMEOUT); // still in use, so it stays
+        cap_unpin(table, pin);
+        assert(cap_table_destroy(program) == K_OK);
+        assert(g_object_frees == 1U && in_use(0) == 0U);
+    }
+}
+
+static uint32_t g_lender_cap;
+static void revoke_without_core_2(void) {
+    if (g_revoke_at == 0U || --g_revoke_at != 0U) return;
+    assert(revoke_on(1, g_lender_cap) == K_ERR_TIMEOUT);
+    g_current_cpu_id = 0;
+}
+
+// Another CPU takes back what the program has while the program ends, and a third CPU does not
+// answer it. The memory is given back all the same once that CPU runs again.
+static void test_program_ends_during_unfinished_revoke(void) {
+    printf("Running the end of a program during an unfinished revoke...\n");
+    for (uint32_t at = 0U;; ++at) {
+        setup_host_test_environment();
+        g_object_frees = 0;
+        uint32_t on0 = 0;
+        g_current_cpu_id = 1;
+        assert(create_memory(PAGE_SIZE, &g_lender_cap) == K_OK);
+        (void)share(1, 2, g_lender_cap);
+        g_current_cpu_id = 0;
+        capability_table_t *program = cap_table_create();
+        g_current_cpu_id = 1;
+        assert(cap_table_delegate(&g_mock_cap_tables[1], program, g_lender_cap,
+                                  CAP_RIGHT_MEMORY_MAP, &on0) == 0);
+        g_current_cpu_id = 0;
+        g_core_stopped[2] = true;
+        g_revoke_at = at;
+        g_in_long_work_pause = revoke_without_core_2;
+        assert(cap_table_destroy(program) == K_OK);
+        g_in_long_work_pause = NULL;
+        const bool revoked = at != 0U && g_revoke_at == 0U;
+        g_core_stopped[2] = false;
+        assert(g_object_page.ref_count.value == 2U); // the lender and core 2
+        assert(revoke_on(1, g_lender_cap) == 0);
+        assert(g_object_frees == 1U && in_use(1) == 0U && in_use(2) == 0U);
+        if (at != 0U && !revoked) break;
+    }
+}
+
 // The waits of threads, as sched_wait.c does them. One thread at a time is enough here.
 static uint32_t g_shared_words[1024];
 static bool g_waits;
@@ -1980,6 +2048,8 @@ int main(void) {
     test_table_grows_up_to_a_limit();
     test_table_grows_for_other_cores();
     test_memory_lives_as_long_as_its_capabilities();
+    test_program_ends_after_unfinished_revoke();
+    test_program_ends_during_unfinished_revoke();
     test_shared_memory_capabilities();
     test_waits_in_shared_memory();
     test_memory_is_charged_to_its_creator();

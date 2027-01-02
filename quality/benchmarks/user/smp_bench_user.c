@@ -172,16 +172,36 @@ static bool measure(const char *name, uint32_t home, bench_step_t step, uint32_t
 /* What a service asks about a capability that a client gave it */
 static uint32_t g_held_cap;
 
-static long compare(uint64_t right) {
+static long compare(uint32_t presented, uint64_t right) {
     const bh_cap_same_object_t request = {.version = BH_CAP_SAME_OBJECT_VERSION,
-        .struct_size = sizeof(request), .presented_cap = g_copied_cap, .required_rights = right};
+        .struct_size = sizeof(request), .presented_cap = presented, .required_rights = right};
     const bharat_sys_cap_invoke_args_t args = {.cap_id = g_held_cap,
         .opcode = BH_CAP_OP_SAME_OBJECT, .arg0 = (uintptr_t)&request};
     return bharat_syscall(BH_SYS_CAPABILITY_INVOKE, (uintptr_t)&args, 0, 0, 0, 0, 0);
 }
 
-static bool compare_yes(void) { return compare(BH_CAP_RIGHT_ENDPOINT_SEND) == 0; }
-static bool compare_no(void) { return compare(BH_CAP_RIGHT_ENDPOINT_RECEIVE) == BH_ERR_ACCESS_DENIED; }
+static bool compare_yes(void) { return compare(g_copied_cap, BH_CAP_RIGHT_ENDPOINT_SEND) == 0; }
+static bool compare_no(void) { return compare(g_copied_cap, BH_CAP_RIGHT_ENDPOINT_RECEIVE) == BH_ERR_ACCESS_DENIED; }
+
+/* With one free slot left, its handle comes back after 65,535 uses and not before, which is all that
+ * 16 bits can count. Until then a handle that was closed names nothing. */
+#define HANDLE_PERIOD 65535U
+
+static bool reuse_one_slot(void) {
+    uint32_t first = 0U, last = 0U;
+    for (uint32_t use = 0U; use <= HANDLE_PERIOD; ++use) {
+        uint32_t copy = 0U;
+        if (!take_slot(&copy) || copy == 0U) return false;
+        if (use == 0U) first = copy;
+        if ((copy == first) != (use % HANDLE_PERIOD == 0U)) return false;
+        if (compare(copy, BH_CAP_RIGHT_ENDPOINT_SEND) != 0 ||
+            compare(last, BH_CAP_RIGHT_ENDPOINT_SEND) != BH_ERR_ACCESS_DENIED) return false;
+        if (ipc_endpoint_close(copy) != 0) return false;
+        last = copy;
+    }
+    bharat_runtime_log("SMP_BENCH_CHECK: one slot used 65536 times\n");
+    return true;
+}
 
 /* The search for the only free slot goes through the whole table. The program ends with it full. */
 static bool measure_capability_copies(uint32_t home) {
@@ -194,7 +214,7 @@ static bool measure_capability_copies(uint32_t home) {
     for (uint32_t held = 1U; take_slot(&copy); ++held)
         if (held == FULL_TABLE_MIDDLE) middle = copy;
     return middle != 0U && ipc_endpoint_close(middle) == 0 &&
-           measure("capability_copy.full_table", home, copy_capability, 100U);
+           measure("capability_copy.full_table", home, copy_capability, 100U) && reuse_one_slot();
 }
 
 static bool place(uint32_t cpus) {

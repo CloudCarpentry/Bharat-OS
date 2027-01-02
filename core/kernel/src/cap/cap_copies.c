@@ -34,9 +34,22 @@ static uint32_t cap_copy_set(uint32_t cspace_id, uint32_t cap_id) {
     return (cspace_id * 5U + bh_cap_index(cap_id)) % CAP_COPY_SETS;
 }
 
+/* All programs that run here have their copies in this table, and the number of a copy can come
+ * back for the copy of another one. So the entry has to say itself what it is a copy of. */
 static bool cap_copy_is_live(const cap_copies_t *here, const cap_copy_t *copy) {
-    return copy->cspace_id != 0U &&
-           cap_table_lookup(here->table, copy->copy_id, CAP_TYPE_NONE, CAP_RIGHT_NONE, NULL) == 0;
+    if (copy->cspace_id == 0U) {
+        return false;
+    }
+    spin_lock(&here->table->lock);
+    const capability_entry_t *entry = cap_table_find(here->table, copy->copy_id);
+    const bool live = entry != NULL && entry->state == CAP_STATE_LIVE &&
+                      bh_cap_generation_matches(entry->generation, bh_cap_generation(copy->copy_id)) &&
+                      entry->parent.cspace_id == copy->cspace_id &&
+                      entry->parent.slot + 1U == bh_cap_index(copy->cap_id) &&
+                      bh_cap_generation_matches(entry->parent.generation,
+                                                bh_cap_generation(copy->cap_id));
+    spin_unlock(&here->table->lock);
+    return live;
 }
 
 static const cap_copy_t *cap_copy_find(const cap_copies_t *here, uint32_t cspace_id,

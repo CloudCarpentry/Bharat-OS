@@ -3685,6 +3685,33 @@ if(BHARAT_IPC_TRANSFER_SANITIZERS)
         -fsanitize=address,undefined)
 endif()
 
+# One slot used more often than a handle can count, and millions of random operations
+add_executable(test_cap_stress
+    test_cap_stress.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_cspace.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_dispatch.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_revoke.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_access.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_copies.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_remote.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_policy.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_mpsc_ring.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_endpoint.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_transaction.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_replay.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_fabric.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ds/bh_id_allocator.c
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_validate.c
+)
+target_include_directories(test_cap_stress PRIVATE
+    ${TLB_HOST_INCLUDES}
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/include
+)
+target_compile_definitions(test_cap_stress PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_cap_stress PRIVATE -O2 -UNDEBUG)
+add_test(NAME host_test_cap_stress COMMAND test_cap_stress)
+set_tests_properties(host_test_cap_stress PROPERTIES LABELS "capability")
+
 # System calls that use capabilities away from the home CPU of their program
 add_executable(test_cap_copies
     test_cap_copies.c
@@ -3973,7 +4000,7 @@ set_tests_properties(host_test_devmgr PROPERTIES LABELS "devmgr;services;securit
 foreach(long_work_test test_capability_ownership test_demand_region test_no_demand_paging
         test_process_replace test_user_image_loader_mmu test_user_image_loader_mpu
         host_test_vmm_fault test_linux_syscalls test_linux_start test_linux_family
-        test_linux_ecosystem_phase4 test_ipc_transfer_lifetime test_cap_copies)
+        test_linux_ecosystem_phase4 test_ipc_transfer_lifetime test_cap_copies test_cap_stress)
     if(TARGET ${long_work_test})
         target_sources(${long_work_test} PRIVATE sched/long_work_stub.c)
         target_include_directories(${long_work_test} PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/include)

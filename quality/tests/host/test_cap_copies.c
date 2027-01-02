@@ -269,6 +269,51 @@ static void test_often_used_slot_has_copies(void) {
     end();
 }
 
+/* All programs that run on a CPU have their copies in one table there. A program that goes on
+ * to use a capability which it no longer has must not get the copy of another program, even if
+ * that one has the same number by now. */
+static void test_copy_of_another_program(void) {
+    start();
+    capability_entry_t entry;
+    assert(use(g_send, CAP_RIGHT_ENDPOINT_SEND, &entry) == 0);
+    const uint32_t slot = entry.id - 1U;
+    const uint32_t number = entry.generation & BH_CAP_HANDLE_GEN_MASK;
+    revoke_at_home(g_send);
+    /* The slot is used almost as often as a number can count */
+    cap_table_entry(g_copies, slot)->generation = entry.generation + BH_CAP_HANDLE_GEN_MASK;
+
+    g_cpu = HOME;
+    capability_table_t *other = cap_table_create();
+    uint32_t send, receive, tries = 0U;
+    assert(other != NULL && ipc_endpoint_create(other, &send, &receive) == IPC_OK);
+    const uint32_t place = g_program->cspace_id * 5U + bh_cap_index(g_send); /* of the old note */
+    for (bool same = false; !same; ++tries) {
+        uint32_t cap = 0U;
+        assert(tries < 400U);
+        g_cpu = HOME;
+        assert(cap_table_delegate(other, other, send, CAP_RIGHT_ENDPOINT_SEND, &cap) == 0);
+        if ((other->cspace_id * 5U + bh_cap_index(cap) - place) % 16U == 0U) {
+            assert(cap_table_revoke(other, cap) == 0); /* it would replace the note */
+            continue;
+        }
+        capability_table_t *table = other;
+        uint32_t copy = cap;
+        g_cpu = AWAY;
+        assert(cap_use_here(&table, &copy) == K_OK && table == g_copies);
+        same = bh_cap_index(copy) == slot + 1U && bh_cap_generation(copy) == number;
+        if (!same) {
+            g_cpu = HOME;
+            assert(cap_table_revoke(other, cap) == 0);
+        }
+    }
+    g_cpu = AWAY;
+    assert(use(g_send, CAP_RIGHT_NONE, NULL) != 0 && g_cpu == HOME);
+
+    g_cpu = HOME;
+    assert(cap_table_destroy(other) == K_OK);
+    end();
+}
+
 /* What the waits of threads use: a program's capability to itself, and to memory */
 static void test_capability_to_wait_has_copies(cap_type_t type, cap_rights_mask_t right) {
     start();
@@ -635,6 +680,7 @@ int main(void) {
     test_revoke_ends_copies_everywhere();
     test_revoke_overtakes_no_copy();
     test_often_used_slot_has_copies();
+    test_copy_of_another_program();
     test_capability_to_wait_has_copies(CAP_TYPE_PROCESS, CAP_RIGHT_RESOURCE_ALLOC);
     test_capability_to_wait_has_copies(CAP_TYPE_MEMORY, CAP_RIGHT_MEMORY_MAP);
     test_room_for_copies_is_limited();
