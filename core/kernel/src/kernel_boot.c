@@ -8,6 +8,7 @@
 #include "core/multikernel.h"
 #include "device.h"
 #include "hal/hal.h"
+#include "hal/hal_irq.h"
 #include "hal/hal_mm.h"
 #include "hal/hal_mpu.h"
 #include "hal/hal_pt.h"
@@ -395,8 +396,10 @@ void boot_common_platform_services(const boot_info_t *boot) {
     extern void test_device_dma_dump(void);
     test_device_dma_dump();
 
+#if !defined(BHARAT_COMPACT_RT_PROFILE)
     extern kstatus_t bh_edu_dma_self_test(void);
     (void)bh_edu_dma_self_test();
+#endif
 
     KPRINT("  [SCHED] Scheduler initialized.\n");
     boot_events_publish(BH_BOOT_STAGE_SCHEDULER, 75, BHARAT_STATUS_OK, "SCHEDULER & DEVICES READY");
@@ -534,8 +537,10 @@ static void runtime_enter_normal(const boot_info_t *boot) {
 #ifdef BHARAT_ENABLE_BENCHMARKS
     /* Benchmark-only profiles run before userspace; some firmware paths do not
      * preserve a kernel command line, so compile-time opt-in is authoritative. */
+#if !defined(BHARAT_COMPACT_RT_PROFILE)
     extern void bh_hmem_benchmark_run(void);
     bh_hmem_benchmark_run();
+#endif
     while (1) {
         hal_cpu_halt();
     }
@@ -625,8 +630,10 @@ static void runtime_enter_benchmark(const boot_info_t *boot) {
     KPRINT("  [BOOT] Benchmark mode initialization complete\n");
 
 #ifdef BHARAT_ENABLE_BENCHMARKS
+#if !defined(BHARAT_COMPACT_RT_PROFILE)
     extern void bh_hmem_benchmark_run(void);
     bh_hmem_benchmark_run();
+#endif
 #else
     KPRINT("BH_BENCH:RESULT=BLOCKED\nBH_BENCH:REASON=BENCHMARKS_DISABLED\n");
 #endif

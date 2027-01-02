@@ -15,18 +15,28 @@
 /* -----------------------------------------------------------------------
  * Inline interrupt control (no header deps)
  * --------------------------------------------------------------------- */
+#if defined(__riscv_atomic)
 static volatile uint32_t g_atomic64_lock; /* shared by all CPUs */
+#endif
 
 static inline uint32_t irq_save(void) {
     uint32_t sstatus;
     __asm__ volatile("csrrci %0, " RV_STATUS ", %1" : "=r"(sstatus) : "K"(RV_STATUS_IE));
+#if defined(__riscv_atomic)
     while (__atomic_exchange_n(&g_atomic64_lock, 1U, __ATOMIC_ACQUIRE) != 0U) {
     }
+#else
+    __asm__ volatile("" ::: "memory");
+#endif
     return sstatus;
 }
 
 static inline void irq_restore(uint32_t saved) {
+#if defined(__riscv_atomic)
     __atomic_store_n(&g_atomic64_lock, 0U, __ATOMIC_RELEASE);
+#else
+    __asm__ volatile("" ::: "memory");
+#endif
     if (saved & RV_STATUS_IE) {
         __asm__ volatile("csrsi " RV_STATUS ", %0" : : "K"(RV_STATUS_IE));
     }

@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="470" viewBox="0 0 1040 470" role="img" aria-labelledby="title desc">
+  <title id="title">Bharat-OS Indigenous RISC-V Platform Support (C-DAC ARIES v3.0 / THEJAS32 &amp; SHAKTI)</title>
+  <desc id="desc">Architecture diagram showing how one Bharat-OS kernel codebase composes compile-time profiles for C-DAC ARIES v3.0 (THEJAS32 VEGA ET1031 RV32IM, 250 KiB SRAM, Machine-mode Trusted RT), IIT Madras SHAKTI (RV64 E/C/I-Class, OpenSBI), and QEMU/SiFive RV32/RV64 targets.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,1 L9,5 L0,9 z" fill="#94a3b8"/>
+    </marker>
+    <style>
+      .outer { fill: #0b1120; stroke: #334155; stroke-width: 1.5; }
+      .kicker { font: 700 11px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; letter-spacing: 0.08em; fill: #94a3b8; }
+      .h1 { font: 700 19px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #f8fafc; }
+      .h2 { font: 700 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #f8fafc; }
+      .tile-txt { font: 600 13px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #f1f5f9; text-anchor: middle; }
+      .sub-light { font: 400 11.5px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #cbd5e1; text-anchor: middle; }
+      .sub-muted { font: 400 11px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #94a3b8; text-anchor: middle; }
+      .vega-box { fill: #1e3a5f; stroke: #38bdf8; stroke-width: 1.6; }
+      .shakti-box { fill: #1e293b; stroke: #f59e0b; stroke-width: 1.6; }
+      .ref-box { fill: #172554; stroke: #60a5fa; stroke-width: 1.4; }
+      .core-bar { fill: #0f172a; stroke: #475569; stroke-width: 1.5; }
+      .pill { fill: #064e3b; stroke: #10b981; stroke-width: 1; }
+      .pill-warn { fill: #451a03; stroke: #f59e0b; stroke-width: 1; }
+      .pill-txt { font: 600 11px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #ecfdf5; text-anchor: middle; }
+      .pill-warn-txt { font: 600 11px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #fef3c7; text-anchor: middle; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1040" height="470" rx="18" fill="#0f172a"/>
+  <rect x="18" y="18" width="1004" height="434" rx="14" class="outer"/>
+
+  <!-- Header -->
+  <text x="42" y="48" class="kicker">INDIGENOUS RISC-V &amp; EMBEDDED SILICON COMPOSITION</text>
+  <text x="42" y="74" class="h1">One Bharat-OS Source Tree — C-DAC VEGA / THEJAS32, SHAKTI &amp; Reference RV32/RV64</text>
+
+  <!-- Shared Core Bar -->
+  <rect x="42" y="94" width="956" height="68" rx="10" class="core-bar"/>
+  <text x="520" y="119" class="tile-txt">Unified Bharat-OS Kernel &amp; HAL (core/kernel/, core/arch/riscv/, core/drivers/)</text>
+  <text x="520" y="140" class="sub-light">Compile-time profile composition via bharat_config.h.in, board.schema.yaml, and Nirmaan — zero separate OS forks</text>
+
+  <!-- Connectors -->
+  <line x1="205" y1="162" x2="205" y2="192" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="520" y1="162" x2="520" y2="192" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="835" y1="162" x2="835" y2="192" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Card 1: C-DAC ARIES v3.0 / THEJAS32 -->
+  <rect x="42" y="196" width="326" height="236" rx="12" class="vega-box"/>
+  <text x="205" y="222" class="h2" text-anchor="middle">C-DAC ARIES v3.0 / THEJAS32</text>
+  <text x="205" y="240" class="sub-light">VEGA ET1031 • RV32IM (no A/C/F/D) • 100 MHz</text>
+  <rect x="115" y="250" width="180" height="22" rx="11" class="pill"/>
+  <text x="205" y="265" class="pill-txt">MICRO Native RT • M-Mode</text>
+  <text x="205" y="294" class="sub-light">• 250 KiB SRAM (0x00200000) + 6 KiB BootROM</text>
+  <text x="205" y="313" class="sub-light">• 2 MiB non-XIP SPI NOR Flash (SPI0)</text>
+  <text x="205" y="332" class="sub-light">• IRQ-safe RV32IM atomics + ISA validator</text>
+  <text x="205" y="351" class="sub-light">• UART, GPIO, Timer, SPI, I2C, PWM, Display</text>
+  <text x="205" y="370" class="sub-light">• 8 RT apps (APP_001–008, ~7–8.6 KiB .bin)</text>
+  <text x="205" y="414" class="sub-muted">platform/boards/aries_v3/ • Renode .repl</text>
+
+  <!-- Card 2: IIT Madras SHAKTI -->
+  <rect x="378" y="196" width="284" height="236" rx="12" class="shakti-box"/>
+  <text x="520" y="222" class="h2" text-anchor="middle">IIT Madras SHAKTI</text>
+  <text x="520" y="240" class="sub-light">E / C / I-Class • RV64GC • Artix-7 / ASIC</text>
+  <rect x="430" y="250" width="180" height="22" rx="11" class="pill-warn"/>
+  <text x="520" y="265" class="pill-warn-txt">RV64 SoC Profile + SDK Shim</text>
+  <text x="520" y="294" class="sub-light">• OpenSBI payload (kernel.payload.bin)</text>
+  <text x="520" y="313" class="sub-light">• Presets: riscv64-shakti-{e,c,i}-debug</text>
+  <text x="520" y="332" class="sub-light">• Board backend: shakti-ref (S-mode)</text>
+  <text x="520" y="351" class="sub-light">• SHAKTI-SDK compat (shakti_board_compat)</text>
+  <text x="520" y="370" class="sub-light">• Wrapper CLI under tools/shakti/</text>
+  <text x="520" y="414" class="sub-muted">docs/architecture/SHAKTI_BHARAT_OS_IMPLEMENTATION_PLAN.md</text>
+
+  <!-- Card 3: Reference RV32/RV64 Protected -->
+  <rect x="672" y="196" width="326" height="236" rx="12" class="ref-box"/>
+  <text x="835" y="222" class="h2" text-anchor="middle">SiFive FE310 &amp; QEMU Virt</text>
+  <text x="835" y="240" class="sub-light">RV32IMAC / RV64GC • SMP &amp; Protected</text>
+  <rect x="745" y="250" width="180" height="22" rx="11" class="pill"/>
+  <text x="835" y="265" class="pill-txt">PMP_ONLY / MMU_LITE / MMU_FULL</text>
+  <text x="835" y="294" class="sub-light">• hifive1_rev_b: Flash XIP + 16 KiB DTIM + PMP</text>
+  <text x="835" y="313" class="sub-light">• rv32_virt: Sv32 MMU-Lite / M-mode PMP</text>
+  <text x="835" y="332" class="sub-light">• riscv64_virt: 4-CPU SMP + Full MMU</text>
+  <text x="835" y="351" class="sub-light">• Hardware-enforced user isolation</text>
+  <text x="835" y="370" class="sub-light">• Automated 5-arch QEMU smoke matrix</text>
+  <text x="835" y="414" class="sub-muted">delivery/targets/qemu/ • platform/boards/</text>
+</svg>

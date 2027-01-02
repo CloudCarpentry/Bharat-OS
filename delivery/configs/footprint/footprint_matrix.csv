@@ -2,3 +2,4 @@ profile_id,arch,protection_model,personality,boot_min_ram_kb,usable_min_ram_kb,r
 micro_arm32,arm32,MPU,NONE,256,512,1024,1024,2048,4096
 small_riscv32,riscv32,MPU,NONE,512,1024,2048,2048,4096,8192
 edge_arm64,arm64,MMU_FULL,NATIVE,2048,4096,8192,8192,16384,65536
+micro_riscv32,riscv32,NONE,NATIVE,200,250,250,128,250,2048

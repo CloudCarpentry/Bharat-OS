@@ -11,10 +11,19 @@
 
 // Scoped to order-0 only for Phase 1
 #define PMM_PCACHE_ORDER 0
+#if defined(BHARAT_COMPACT_RT_PROFILE)
+#define PMM_PCACHE_HIGH 8U
+#define PMM_REFILL_BATCH 4U
+#define PMM_REMOTE_BATCH 2U
+#define PMM_INBOX_SIZE 8U
+#define PMM_PCACHE_NUMA_NODES 1U
+#else
 #define PMM_PCACHE_HIGH 128U
 #define PMM_REFILL_BATCH 32U
 #define PMM_REMOTE_BATCH 8U // An allocation takes back at most this many
 #define PMM_INBOX_SIZE 256U // Max remote frees pending per core
+#define PMM_PCACHE_NUMA_NODES 4U
+#endif
 
 // Remote Free Inbox (MPSC bounded queue)
 typedef struct {
@@ -49,7 +58,7 @@ typedef struct {
 // Per-core top-level structure
 typedef struct {
     bool active;
-    pmm_pcache_t node_caches[4]; // MAX_NUMA_NODES is 4 in pmm.c
+    pmm_pcache_t node_caches[PMM_PCACHE_NUMA_NODES];
     pmm_remote_inbox_t inbox;
 } pmm_core_state_t;
 

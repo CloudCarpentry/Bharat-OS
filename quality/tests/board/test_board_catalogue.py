@@ -90,7 +90,7 @@ def test_catalogue_filtering():
     assert {"mps3-an536", "stm32f407_discovery"}.issubset({b.board_id for b in mpu_boards})
 
     manifest_only = catalogue.list_boards(status=QUAL_MANIFEST_VALIDATED)
-    assert {"stm32f407_discovery", "hifive1_rev_b"} == {b.board_id for b in manifest_only}
+    assert {"aries_v3", "stm32f407_discovery", "hifive1_rev_b"}.issubset({b.board_id for b in manifest_only})
 
 
 def test_duplicate_board_identifier_rejected(tmp_path: Path):

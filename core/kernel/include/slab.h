@@ -7,12 +7,21 @@
 #include "mm.h"
 #include "spinlock.h"
 
+#if defined(BHARAT_COMPACT_RT_PROFILE)
+#define KCACHE_MAX_PAGES             4
+#define SLAB_MIN_OBJECT_SIZE         32
+#define KCACHE_MAX_OBJS_PER_PAGE     (4096 / SLAB_MIN_OBJECT_SIZE)
+#define KCACHE_BITMAP_WORDS_PER_PAGE ((KCACHE_MAX_OBJS_PER_PAGE + 31u) / 32u)
+#define KCACHE_PAGE_WORDS            ((KCACHE_MAX_PAGES + 31u) / 32u)
+#define KMALLOC_MAX_ORDER            8
+#else
 #define KCACHE_MAX_PAGES             64
 #define SLAB_MIN_OBJECT_SIZE         32
 #define KCACHE_MAX_OBJS_PER_PAGE     (4096 / SLAB_MIN_OBJECT_SIZE) // Assumes PAGE_SIZE is 4096
 #define KCACHE_BITMAP_WORDS_PER_PAGE ((KCACHE_MAX_OBJS_PER_PAGE + 31u) / 32u)
 #define KCACHE_PAGE_WORDS            ((KCACHE_MAX_PAGES + 31u) / 32u)
 #define KMALLOC_MAX_ORDER            12 // like the page allocator
+#endif
 
 // Kernel cache structure for custom object caching. Its page_t names the cache of each page.
 typedef struct kcache {

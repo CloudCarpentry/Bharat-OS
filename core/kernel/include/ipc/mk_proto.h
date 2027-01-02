@@ -23,7 +23,11 @@
 #define BH_MK_INLINE_PAYLOAD_MAX 128U
 
 // Profile-based ingress queue capacity selection
-#if defined(BHARAT_PROFILE_MMU_FULL)
+#if defined(BHARAT_COMPACT_RT_PROFILE)
+# define BH_MK_LANE_CONTROL_CAP 4U
+# define BH_MK_LANE_NORMAL_CAP  4U
+# define BH_MK_LANE_BULK_CAP    2U
+#elif defined(BHARAT_PROFILE_MMU_FULL)
 # define BH_MK_LANE_CONTROL_CAP 64U
 # define BH_MK_LANE_NORMAL_CAP  128U
 # define BH_MK_LANE_BULK_CAP    32U
@@ -171,13 +175,21 @@ typedef struct {
     _Atomic uint8_t in_use;
 } bh_mk_tx_entry_t;
 
+#if defined(BHARAT_COMPACT_RT_PROFILE)
+#define BH_MK_TX_TABLE_SIZE 8U
+#else
 #define BH_MK_TX_TABLE_SIZE 128U
+#endif
 
 typedef struct {
     bh_mk_tx_entry_t entries[BH_MK_TX_TABLE_SIZE];
 } bh_mk_tx_table_t;
 
+#if defined(BHARAT_COMPACT_RT_PROFILE)
+#define BH_MK_REPLAY_CACHE_SIZE 4U
+#else
 #define BH_MK_REPLAY_CACHE_SIZE 64U
+#endif
 
 typedef struct {
     uint32_t src_core;
@@ -196,7 +208,11 @@ typedef struct {
     uint32_t head;
 } bh_mk_replay_cache_t;
 
+#if defined(BHARAT_COMPACT_RT_PROFILE)
+#define BH_MK_MAX_ENDPOINTS 8U
+#else
 #define BH_MK_MAX_ENDPOINTS 64U
+#endif
 typedef uint64_t bh_mk_endpoint_handle_t;
 #define BH_MK_ENDPOINT_INVALID 0xFFFFFFFFFFFFFFFFULL
 #define BH_MK_ENDPOINT_LEGACY  0xFFFFFFFFFFFFFFFEULL

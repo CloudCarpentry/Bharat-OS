@@ -368,21 +368,35 @@ void arch_hal_pt_init(void) {
 }
 
 static void riscv32_tlb_flush_page_local(virt_addr_t vaddr) {
+#if !defined(BHARAT_RISCV_PRIV_MODE_M) && !defined(BHARAT_PROFILE_NONE)
     asm volatile(
         "sfence.vma %0\n"
         :: "r"(vaddr) : "memory"
     );
+#else
+    (void)vaddr;
+    __asm__ volatile("fence rw, rw" ::: "memory");
+#endif
 }
 
 static void riscv32_tlb_flush_all_local(void) {
+#if !defined(BHARAT_RISCV_PRIV_MODE_M) && !defined(BHARAT_PROFILE_NONE)
     asm volatile("sfence.vma\n" ::: "memory");
+#else
+    __asm__ volatile("fence rw, rw" ::: "memory");
+#endif
 }
 
 static void riscv32_tlb_flush_asid_local(uint16_t asid) {
+#if !defined(BHARAT_RISCV_PRIV_MODE_M) && !defined(BHARAT_PROFILE_NONE)
     asm volatile(
         "sfence.vma zero, %0\n"
         :: "r"(asid) : "memory"
     );
+#else
+    (void)asid;
+    __asm__ volatile("fence rw, rw" ::: "memory");
+#endif
 }
 
 
@@ -439,11 +453,16 @@ static int riscv32_mpa_unmap_page(phys_addr_t root_pt, virt_addr_t vaddr, phys_a
 }
 
 static void riscv32_mpa_set_root(phys_addr_t root) {
+#if !defined(BHARAT_RISCV_PRIV_MODE_M) && !defined(BHARAT_PROFILE_NONE)
     uint32_t satp = (1u << 31) | ((uint32_t)(root >> 12) & 0x003FFFFFu); // Sv32
     __asm__ volatile("fence rw, rw" ::: "memory"); /* see flush_cpus in hal_tlb.h */
     __asm__ volatile("csrw satp, %0" :: "r"(satp) : "memory");
     __asm__ volatile("sfence.vma zero, zero" ::: "memory");
     __asm__ volatile(".word 0x0000100f" ::: "memory"); /* fence.i, see hal_cpu_publish_code() */
+#else
+    (void)root;
+    __asm__ volatile("fence rw, rw" ::: "memory");
+#endif
 }
 
 static void riscv32_mpa_flush_tlb_local(virt_addr_t vaddr, uint16_t asid) {
@@ -452,9 +471,13 @@ static void riscv32_mpa_flush_tlb_local(virt_addr_t vaddr, uint16_t asid) {
 }
 
 static phys_addr_t riscv32_mpa_get_root(void) {
+#if !defined(BHARAT_RISCV_PRIV_MODE_M) && !defined(BHARAT_PROFILE_NONE)
     uint32_t satp;
     __asm__ volatile("csrr %0, satp" : "=r"(satp));
     return ((phys_addr_t)(satp & 0x003FFFFFu)) << 12;
+#else
+    return 0;
+#endif
 }
 
 mem_protect_ops_t riscv32_mem_protect_ops = {

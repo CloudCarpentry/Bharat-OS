@@ -1,0 +1,13 @@
+:name: C-DAC ARIES v3.0 (THEJAS32) Boot Script
+$bin?=@build/aries-v3-test/kernel/kernel.elf
+
+mach create "aries_v3"
+machine LoadPlatformDescription @delivery/targets/renode/aries_v3.repl
+
+showAnalyzer sysbus.uart0
+
+macro reset
+"""
+    sysbus LoadELF $bin
+"""
+runMacro $reset

@@ -49,6 +49,12 @@ Check individual gate evidence rather than claiming all profiles passed from a s
 
 The H0–H4 tiers in the [compute architecture](docs/architecture/compute/heterogeneous-compute-architecture.md) are design categories, not CLI flags. Choose target YAML, board, memory protection, GP/RT/MIX, personality and supported pack components independently; only qualified accelerator backends may be enabled. Smaller profiles must not carry unused service and memory overhead.
 
+### Indigenous RISC-V targets (C-DAC ARIES v3.0 / THEJAS32 & SHAKTI)
+
+![Indigenous RISC-V platform composition](docs/assets/architecture/indigenous-riscv-platforms.svg)
+
+For **C-DAC ARIES v3.0 (THEJAS32 RV32IM, 250 KiB SRAM)**, configure with `-DBHARAT_TARGET_BOARD=aries_v3 -DBHARAT_DEVICE_PROFILE=MICRO -DBHARAT_ISA_BASELINE=RV32IM -DBHARAT_PROFILE_NONE=ON` and validate via `tools/board/isa_validator.py` and `tools/board/package_aries.py` (see [platform/boards/aries_v3/FLASHING.md](platform/boards/aries_v3/FLASHING.md)). For **IIT Madras SHAKTI (RV64)**, use the `riscv64-shakti-{e,c,i}-debug` presets and `tools/shakti/` wrappers.
+
 Regenerate documentation from the maturity registry after changing its evidence or status:
 
 ```bash

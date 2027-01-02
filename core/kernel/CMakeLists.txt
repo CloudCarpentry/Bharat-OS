@@ -225,7 +225,7 @@ elseif(ARCH STREQUAL "riscv64")
 elseif(ARCH STREQUAL "riscv32")
     set(BHARAT_ARCH_PRIVATE_INCLUDE_DIR ${BHARAT_ARCH_ROOT}/riscv/riscv32/include)
     set(BOOT_SRC ${BHARAT_ARCH_ROOT}/riscv/riscv32/boot/boot.S)
-    set(ARCH_HAL ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_cpu.c ${BHARAT_ARCH_ROOT}/riscv/common/trap_entry.S ${BHARAT_ARCH_ROOT}/riscv/common/hart_entry.S ${BHARAT_ARCH_ROOT}/riscv/common/hart_smp.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_pt_riscv32.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/pmp/hal_pmp_rv32.c ${BHARAT_HAL_ROOT}/common/hal_pt.c ${BHARAT_HAL_ROOT}/common/hal_pt_mpu.c ${BHARAT_HAL_ROOT}/common/hal_secure_boot_unsupported.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/cpu_relax.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/boot_stub.c ${BHARAT_HAL_ROOT}/common/iommu/null/null_iommu.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_discovery.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_mm.c ${BHARAT_ARCH_ROOT}/riscv/common/plic_irq.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_timer.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/boot/entry.c)
+    set(ARCH_HAL ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_cpu.c ${BHARAT_ARCH_ROOT}/riscv/common/trap_entry.S ${BHARAT_ARCH_ROOT}/riscv/common/hart_entry.S ${BHARAT_ARCH_ROOT}/riscv/common/hart_smp.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_pt_riscv32.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/pmp/hal_pmp_rv32.c ${BHARAT_HAL_ROOT}/common/hal_pt.c ${BHARAT_HAL_ROOT}/common/hal_pt_mpu.c ${BHARAT_HAL_ROOT}/common/hal_secure_boot_unsupported.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/cpu_relax.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/boot_stub.c ${BHARAT_HAL_ROOT}/common/iommu/null/null_iommu.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_discovery.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_mm.c ${BHARAT_ARCH_ROOT}/riscv/common/plic_irq.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_timer.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/boot/entry.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/atomic_rv32im_fallback.c)
     set(ARCH_HAL_EXTRA ${BHARAT_ARCH_ROOT}/riscv/riscv32/shakti_bsp_stub.c)
     set(ARCH_CONTEXT_SWITCH ${BHARAT_ARCH_ROOT}/riscv/riscv32/user_entry.c ${BHARAT_ARCH_ROOT}/riscv/common/context_init.c ${BHARAT_ARCH_ROOT}/riscv/common/context_switch.S)
     set(ARCH_CPU_CAPS_SRC ${BHARAT_ARCH_ROOT}/riscv/riscv32/cpu_caps.c)
@@ -279,7 +279,19 @@ elseif(ARCH MATCHES "arm.*64" OR ARCH MATCHES "aarch64")
 elseif(ARCH MATCHES "arm.*32")
     set(LINKER_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/linker_arm32.ld")
 elseif(ARCH MATCHES "riscv.*32")
-    set(LINKER_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/linker_riscv32.ld")
+    if(BHARAT_TARGET_BOARD STREQUAL "aries_v3")
+        set(_gen_ld "${CMAKE_BINARY_DIR}/generated/aries_v3.ld")
+        execute_process(
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/board/linker_generator.py --board aries_v3 -o ${_gen_ld}
+            RESULT_VARIABLE _ld_rc
+        )
+        if(NOT _ld_rc EQUAL 0)
+            message(FATAL_ERROR "Failed to generate linker script for aries_v3")
+        endif()
+        set(LINKER_SCRIPT "${_gen_ld}")
+    else()
+        set(LINKER_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/linker_riscv32.ld")
+    endif()
 else()
     set(LINKER_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/linker.ld")
     message(WARNING "Unknown ARCH='${ARCH}', falling back to x86_64 linker script!")
@@ -316,6 +328,14 @@ elseif(BHARAT_PROFILE_MPU_ONLY)
         # Only machine mode can program physical memory protection.
         add_compile_definitions(BHARAT_RISCV_PRIV_MODE_M=1 BHARAT_KERNEL_OWNS_PMP=1)
     endif()
+elseif(BHARAT_PROFILE_NONE)
+    add_compile_definitions(BHARAT_PROFILE_NONE=1 BHARAT_TRUSTED_RT_MODE=1)
+    if(ARCH STREQUAL "riscv32")
+        add_compile_definitions(BHARAT_RISCV_PRIV_MODE_M=1)
+    endif()
+endif()
+if(BHARAT_TARGET_BOARD STREQUAL "aries_v3")
+    add_compile_definitions(BHARAT_RISCV_PLIC_BASE=0x20010000UL BHARAT_RISCV_PLIC_SOURCES=64U BHARAT_BOOT_STACK_SIZE=2048)
 endif()
 # ── Memory Subsystem Targets ──────────────────────────────────────────────
 
@@ -474,7 +494,11 @@ set(BHARAT_BOOT_ROOT "${CMAKE_SOURCE_DIR}/core/boot")
 if(ARCH STREQUAL "arm64")
     # Before MMU setup, RAM has Device attributes and unaligned accesses fault.
     # This also protects early console helpers whose byte arrays are unaligned.
-    target_compile_options(bharat_kernel_buildopts INTERFACE -mstrict-align)
+    if(BHARAT_COMPACT_RT_PROFILE)
+    target_compile_options(bharat_kernel_buildopts INTERFACE -Oz -ffunction-sections -fdata-sections)
+    target_link_options(kernel.elf PRIVATE -Wl,--gc-sections)
+endif()
+target_compile_options(bharat_kernel_buildopts INTERFACE -mstrict-align)
 endif()
 if(NOT EXISTS "${BHARAT_BOOT_ROOT}/src")
     message(FATAL_ERROR "Missing canonical boot source root: ${BHARAT_BOOT_ROOT}")
@@ -710,9 +734,49 @@ add_custom_target(check_context_frame_abi
 set_source_files_properties(${KERNEL_SRCS} PROPERTIES OBJECT_DEPENDS "${ASM_OFFSETS_H}")
 
 # ── Kernel ELF ──────────────────────────────────────────────────────────────
+set(BHARAT_ARIES_APP "APP_001" CACHE STRING "Selected ARIES v3.0 application (APP_001..APP_008)")
+if(BHARAT_COMPACT_RT_PROFILE AND BHARAT_TARGET_BOARD STREQUAL "aries_v3")
+    set(_aries_app_map_APP_001 "${CMAKE_SOURCE_DIR}/experience/apps/aries_v3/app01_bringup.c")
+    set(_aries_app_map_APP_002 "${CMAKE_SOURCE_DIR}/experience/apps/aries_v3/app02_sensor_monitor.c")
+    set(_aries_app_map_APP_003 "${CMAKE_SOURCE_DIR}/experience/apps/aries_v3/app03_energy_monitor.c")
+    set(_aries_app_map_APP_004 "${CMAKE_SOURCE_DIR}/experience/apps/aries_v3/app04_robotics.c")
+    set(_aries_app_map_APP_005 "${CMAKE_SOURCE_DIR}/experience/apps/aries_v3/app05_temp_supervisor.c")
+    set(_aries_app_map_APP_006 "${CMAKE_SOURCE_DIR}/experience/apps/aries_v3/app06_display_dashboard.c")
+    set(_aries_app_map_APP_007 "${CMAKE_SOURCE_DIR}/experience/apps/aries_v3/app07_data_logger.c")
+    set(_aries_app_map_APP_008 "${CMAKE_SOURCE_DIR}/experience/apps/aries_v3/app08_iot_endpoint.c")
+    if(NOT DEFINED _aries_app_map_${BHARAT_ARIES_APP})
+        message(FATAL_ERROR "Unknown BHARAT_ARIES_APP=${BHARAT_ARIES_APP}")
+    endif()
+    add_executable(kernel.elf
+        ${BOOT_SRC}
+        ${BHARAT_ARCH_ROOT}/riscv/common/trap_entry.S
+        ${BHARAT_ARCH_ROOT}/riscv/riscv32/atomic_rv32im_fallback.c
+        ${BHARAT_ARCH_ROOT}/riscv/riscv32/compiler_rt.c
+        src/rt_boot.c
+        src/rt_sync.c
+        ${CMAKE_SOURCE_DIR}/core/drivers/thejas32/thejas32_uart.c
+        ${CMAKE_SOURCE_DIR}/core/drivers/thejas32/thejas32_gpio.c
+        ${CMAKE_SOURCE_DIR}/core/drivers/thejas32/thejas32_timer.c
+        ${CMAKE_SOURCE_DIR}/core/drivers/thejas32/thejas32_spi.c
+        ${CMAKE_SOURCE_DIR}/core/drivers/thejas32/thejas32_i2c.c
+        ${CMAKE_SOURCE_DIR}/core/drivers/thejas32/thejas32_pwm.c
+        ${CMAKE_SOURCE_DIR}/core/drivers/thejas32/thejas32_spiflash.c
+        ${CMAKE_SOURCE_DIR}/core/drivers/thejas32/thejas32_display.c
+        ${CMAKE_SOURCE_DIR}/core/drivers/thejas32/thejas32_hal_glue.c
+        ${_aries_app_map_${BHARAT_ARIES_APP}}
+    )
+    target_include_directories(kernel.elf PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/drivers/thejas32
+        ${CMAKE_SOURCE_DIR}/experience/apps/aries_v3
+        ${ASM_OFFSETS_DIR}
+    )
+    target_link_libraries(kernel.elf PRIVATE bharat_kernel_includes bharat_kernel_buildopts bharat_arch_private_includes bharat_platform_headers)
+    target_link_options(kernel.elf PRIVATE -Wl,--gc-sections)
+    add_dependencies(kernel.elf generate_asm_offsets)
+else()
 add_executable(kernel.elf
     ${KERNEL_SRCS}
-    $<TARGET_OBJECTS:bharat_mm_accel>
+    $<$<NOT:$<BOOL:${BHARAT_COMPACT_RT_PROFILE}>>:$<TARGET_OBJECTS:bharat_mm_accel>>
     $<TARGET_OBJECTS:bharatos_driver_accel>
     $<TARGET_OBJECTS:bharat_mm_iommu>
     $<TARGET_OBJECTS:bharat_mm_pmm>
@@ -737,7 +801,7 @@ add_executable(kernel.elf
     $<TARGET_OBJECTS:k_debug>
     $<TARGET_OBJECTS:k_init>
     $<TARGET_OBJECTS:k_fs>
-    $<TARGET_OBJECTS:k_monitor>
+    $<$<NOT:$<BOOL:${BHARAT_COMPACT_RT_PROFILE}>>:$<TARGET_OBJECTS:k_monitor>>
 )
 bharat_skip_with_sanitizer(kernel.elf)
 if(BHARAT_RESPONSE_BENCHMARK)
@@ -772,12 +836,13 @@ else()
         $<TARGET_OBJECTS:bharat_mm_vmm>
     )
 endif()
+endif() # BHARAT_COMPACT_RT_PROFILE AND aries_v3
 add_dependencies(kernel.elf generate_asm_offsets)
 add_dependencies(kernel.elf check_trap_frame_abi check_context_frame_abi)
 target_include_directories(kernel.elf PRIVATE "${ASM_OFFSETS_DIR}")
 
 # Architecture-specific code model and PIE flags are set below
-target_link_libraries(kernel.elf PRIVATE subsys_manager bharat_kernel_buildopts bharatos_drivers serial_drivers bharat_kernel_includes bharat_arch_private_includes board_fabric bharat_platform_headers elf_parser bharat_msg_wire_codec)
+target_link_libraries(kernel.elf PRIVATE bharat_kernel_includes bharat_kernel_buildopts bharatos_drivers serial_drivers bharat_arch_private_includes board_fabric bharat_platform_headers subsys_manager $<$<NOT:$<BOOL:${BHARAT_COMPACT_RT_PROFILE}>>:elf_parser> $<$<NOT:$<BOOL:${BHARAT_COMPACT_RT_PROFILE}>>:bharat_msg_wire_codec>)
 set_target_properties(kernel.elf PROPERTIES
     OUTPUT_NAME "kernel.elf"
     SUFFIX ""
@@ -785,7 +850,8 @@ set_target_properties(kernel.elf PROPERTIES
 # Atomic width is an architecture contract for every kernel object library,
 # not only the final kernel.elf sources.
 target_compile_options(bharat_kernel_buildopts INTERFACE
-    $<$<AND:$<COMPILE_LANGUAGE:C>,$<C_COMPILER_ID:Clang>>:-Werror=atomic-alignment>
+    $<$<AND:$<COMPILE_LANGUAGE:C>,$<C_COMPILER_ID:Clang>,$<NOT:$<STREQUAL:${BHARAT_ISA_BASELINE},RV32IM>>>:-Werror=atomic-alignment>
+    $<$<AND:$<COMPILE_LANGUAGE:C>,$<C_COMPILER_ID:Clang>,$<STREQUAL:${BHARAT_ISA_BASELINE},RV32IM>>:-Wno-atomic-alignment>
 )
 
 # Extra warnings for C sources only

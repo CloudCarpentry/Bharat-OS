@@ -116,12 +116,16 @@ target_link_libraries(bharatos_drivers INTERFACE
   bharatos_driver_class
   bharatos_driver_devices
   bharatos_driver_registry
-  bharatos_driver_virtio
-  bharatos_driver_net
-  bharatos_driver_display
-  bharatos_driver_storage
-  bharatos_driver_input
 )
+if(NOT BHARAT_COMPACT_RT_PROFILE)
+  target_link_libraries(bharatos_drivers INTERFACE
+    bharatos_driver_virtio
+    bharatos_driver_net
+    bharatos_driver_display
+    bharatos_driver_storage
+    bharatos_driver_input
+  )
+endif()
 
 if(BHARAT_ENABLE_HW_WATCHDOG)
   target_link_libraries(bharatos_drivers INTERFACE bharatos_driver_watchdog)

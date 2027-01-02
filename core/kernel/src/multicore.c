@@ -14,7 +14,11 @@
 #endif
 
 /* Where a CPU runs until its first thread. The start code of each architecture knows the size. */
+#ifdef BHARAT_BOOT_STACK_SIZE
+#define BOOT_STACK_SIZE BHARAT_BOOT_STACK_SIZE
+#else
 #define BOOT_STACK_SIZE 16384
+#endif
 uint8_t g_per_core_stacks[MAX_SUPPORTED_CORES][BOOT_STACK_SIZE] __attribute__((aligned(16)));
 
 static uint32_t g_system_core_count = 1U;

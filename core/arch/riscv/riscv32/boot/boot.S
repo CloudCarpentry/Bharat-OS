@@ -17,7 +17,14 @@ _start:
      */
     la t0, boot_hart_taken
     li t1, 1
+#if defined(__riscv_atomic)
     amoswap.w.aqrl t1, t1, (t0)
+#else
+    /* Single-core RV32IM without A extension: interrupts are disabled at reset */
+    lw t2, 0(t0)
+    sw t1, 0(t0)
+    mv t1, t2
+#endif
 #if defined(BHARAT_RISCV_PRIV_MODE_M)
     beqz t1, 3f
     tail riscv_hart_park
@@ -76,5 +83,9 @@ boot_hart_taken:
 .section .bss, "aw", @nobits
 .balign 16
 stack_bottom:
+#if defined(BHARAT_BOOT_STACK_SIZE)
+    .skip BHARAT_BOOT_STACK_SIZE
+#else
     .skip 16384     /* 16 KiB stack for primary hart */
+#endif
 stack_top:

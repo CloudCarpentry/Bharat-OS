@@ -9,6 +9,7 @@
 #include "hal/hal_pt.h"
 #include "hal/hal_tlb.h"
 #include "hal/hal.h"
+#include "hal/hal_irq.h"
 #include "hal/hal_discovery.h"
 #include "hal/hal_mpa.h"
 #include "urpc/urpc_bootstrap.h"

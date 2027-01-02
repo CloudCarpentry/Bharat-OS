@@ -8,9 +8,11 @@ static void riscv32_probe_caps(arch_cpu_caps_record_t *caps) {
     arch_cpu_caps_zero(&caps->raw);
     arch_cpu_caps_zero(&caps->usable);
 
+#if defined(__riscv_atomic)
     /* The generic RV32 target is built for the A extension baseline. */
     arch_cpu_caps_set(&caps->raw, ARCH_CPU_FEAT_COMMON_STRONG_ATOMICS);
     arch_cpu_caps_set(&caps->usable, ARCH_CPU_FEAT_COMMON_STRONG_ATOMICS);
+#endif
 }
 
 void arch_cpu_caps_init(void) {

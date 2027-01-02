@@ -5,9 +5,15 @@
 #include "hart_smp.h"
 #include "../include/riscv_priv.h"
 
-/* As on QEMU virt */
-#define PLIC_SOURCES 96U
-#define PLIC_BASE 0x0c000000UL
+/* Default to QEMU virt unless overridden by board configuration */
+#ifndef BHARAT_RISCV_PLIC_SOURCES
+#define BHARAT_RISCV_PLIC_SOURCES 96U
+#endif
+#ifndef BHARAT_RISCV_PLIC_BASE
+#define BHARAT_RISCV_PLIC_BASE 0x0c000000UL
+#endif
+#define PLIC_SOURCES BHARAT_RISCV_PLIC_SOURCES
+#define PLIC_BASE BHARAT_RISCV_PLIC_BASE
 #define PLIC_PRIORITY(source) (PLIC_BASE + (source) * 4U)
 #define PLIC_ENABLE(context, source) (PLIC_BASE + 0x2000U + (context) * 0x80U + (source) / 32U * 4U)
 #define PLIC_THRESHOLD(context) (PLIC_BASE + 0x200000U + (context) * 0x1000U)

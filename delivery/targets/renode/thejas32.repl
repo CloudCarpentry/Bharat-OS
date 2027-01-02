@@ -1,0 +1,38 @@
+// THEJAS32 SoC Renode Platform Description (Minimum Verified Model)
+// Note: SPI0/1, I2C0/1, and PWM are not natively modeled here and are
+// classified as BLOCKED/UNSUPPORTED in Renode unless external mocks are attached.
+
+cpu: CPU.RiscV32 @ sysbus
+    cpuType: "rv32im"
+    hartId: 0
+    timeProvider: clint
+
+// 256 KiB Physical SRAM (0x00200000 .. 0x00240000); top 6 KiB (0x0023E800..0x00240000)
+// is BootROM-reserved at link time (Renode MappedMemory requires 4 KiB-aligned size).
+sram: Memory.MappedMemory @ sysbus 0x00200000
+    size: 0x00040000
+
+// Core-local timer provider for Renode RV32 CPU
+clint: IRQControllers.CoreLevelInterruptor @ sysbus 0x02000000
+    frequency: 100000000
+    [0, 1] -> cpu@[3, 7]
+
+// THEJAS32 PLIC (0x20010000)
+plic: IRQControllers.PlatformLevelInterruptController @ sysbus 0x20010000
+    numberOfSources: 64
+    numberOfContexts: 1
+    prioritiesEnabled: true
+    0 -> cpu@11
+
+// THEJAS32 UART0 (0x10000100) — 16550-compatible console
+uart0: UART.NS16550 @ sysbus 0x10000100
+    wideRegisters: true
+    IRQ -> plic@1
+
+uart1: UART.NS16550 @ sysbus 0x10000200
+    wideRegisters: true
+    IRQ -> plic@2
+
+uart2: UART.NS16550 @ sysbus 0x10000300
+    wideRegisters: true
+    IRQ -> plic@3

@@ -102,9 +102,15 @@ function(bharat_apply_arch_flags)
                 -march=rv64gc -mabi=lp64d -mcmodel=medany
             )
         elseif(BHARAT_ARCH_BITS EQUAL 32)
-            target_compile_options(bharat_freestanding INTERFACE
-                -march=rv32g -mabi=ilp32d -mcmodel=medany
-            )
+            if(BHARAT_ISA_BASELINE STREQUAL "RV32IM" OR BHARAT_ISA_BASELINE STREQUAL "rv32im_zicsr")
+                target_compile_options(bharat_freestanding INTERFACE
+                    -march=rv32im_zicsr -mabi=ilp32 -mcmodel=medany -Wno-atomic-alignment
+                )
+            else()
+                target_compile_options(bharat_freestanding INTERFACE
+                    -march=rv32g -mabi=ilp32d -mcmodel=medany
+                )
+            endif()
         endif()
     elseif(BHARAT_ARCH_FAMILY STREQUAL "ARM")
         if(BHARAT_ARCH_BITS EQUAL 64)
@@ -134,7 +140,11 @@ function(bharat_apply_arch_flags)
     elseif(BHARAT_ARCH_FAMILY STREQUAL "RISCV" AND BHARAT_ARCH_BITS EQUAL 64)
         set(BHARAT_KERNEL_NO_VECTOR_FLAGS -march=rv64gc -mabi=lp64d)
     elseif(BHARAT_ARCH_FAMILY STREQUAL "RISCV" AND BHARAT_ARCH_BITS EQUAL 32)
-        set(BHARAT_KERNEL_NO_VECTOR_FLAGS -march=rv32g -mabi=ilp32d)
+        if(BHARAT_ISA_BASELINE STREQUAL "RV32IM" OR BHARAT_ISA_BASELINE STREQUAL "rv32im_zicsr")
+            set(BHARAT_KERNEL_NO_VECTOR_FLAGS -march=rv32im_zicsr -mabi=ilp32)
+        else()
+            set(BHARAT_KERNEL_NO_VECTOR_FLAGS -march=rv32g -mabi=ilp32d)
+        endif()
     endif()
     foreach(flag IN LISTS BHARAT_KERNEL_NO_VECTOR_FLAGS)
         target_compile_options(bharat_kernel_registers INTERFACE $<$<COMPILE_LANGUAGE:C>:${flag}>)

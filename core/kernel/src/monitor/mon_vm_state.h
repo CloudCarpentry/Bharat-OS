@@ -7,10 +7,17 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#if defined(BHARAT_COMPACT_RT_PROFILE)
+#define MON_VM_INBOX_SLOTS 4
+#define MON_VM_MAX_CPUS MAX_CPUS
+#define MON_VM_REPLAY_CACHE_SIZE 4
+#define MAX_PENDING_TXNS 4
+#else
 #define MON_VM_INBOX_SLOTS 64
 #define MON_VM_MAX_CPUS MAX_CPUS
 #define MON_VM_REPLAY_CACHE_SIZE 64
 #define MAX_PENDING_TXNS 64
+#endif
 
 typedef enum {
     MON_VM_STATUS_SUCCESS = 0,

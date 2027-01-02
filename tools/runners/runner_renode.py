@@ -43,6 +43,14 @@ def find_renode_executable() -> Optional[Path]:
             if renode_sibling.is_file():
                 return renode_sibling
 
+    # Standard Linux install locations (matches tools/environment/setup.sh --with-renode)
+    for linux_candidate in (
+        Path.home() / ".local" / "opt" / "renode" / "renode",
+        Path("/opt/renode/renode"),
+    ):
+        if linux_candidate.is_file():
+            return linux_candidate
+
     # Standard Windows install locations
     for win_candidate in (
         r"C:\Program Files\Renode\bin\Renode.exe",
@@ -239,26 +247,29 @@ def build_resc_script(
     else:
         uart_peripheral = primary_uart
 
+    desc_arg = platform_desc if platform_desc.startswith("@") else f"@{platform_desc}"
     lines = [
         ":name: Bharat-OS Renode Automated Run",
         "using sysbus",
         "mach create",
-        f"machine LoadPlatformDescription {platform_desc}",
+        f"machine LoadPlatformDescription {desc_arg}",
     ]
 
+    is_mcu = ("stm32" in machine) or ("aries_v3" in machine) or ("thejas32" in machine)
+
     # Load init_module binary into RAM at 0x48000000 if present
-    if init_path_str and "stm32" not in machine:
+    if init_path_str and not is_mcu:
         lines.append(f"sysbus LoadBinary @{init_path_str} 0x48000000")
 
     # If DTB is required or auto-generated, load binary at standard RAM offset 0x40000000
-    if dtb_path_str and "stm32" not in machine:
+    if dtb_path_str and not is_mcu:
         lines.append(f"sysbus LoadBinary @{dtb_path_str} 0x40000000")
 
     # Load ELF
     lines.append(f"sysbus LoadELF @{boot_artifact_str}")
 
     # Pass DTB register if needed (x0 / r2 = 0x40000000)
-    if dtb_path_str and "stm32" not in machine:
+    if dtb_path_str and not is_mcu:
         lines.append("cpu SetRegister 0 0x40000000")
 
     # Create headless TCP server socket terminal and connect to target UART

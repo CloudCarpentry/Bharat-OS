@@ -60,6 +60,7 @@ def _build_target_elf(tmp_path: Path) -> Path:
             "-mabi=ilp32",
             "-ffreestanding",
             "-nostdlib",
+            "-fuse-ld=lld",
             "-O2",
             "-Wl,-Ttext=0x80004000",
             "-Wl,-e,_start",

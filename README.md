@@ -113,9 +113,15 @@ The table describes scoped QEMU or host evidence, not blanket feature maturity.
 | Desktop | Windows, taskbar, terminal, monitor and screen/input smoke tests | Broad application ecosystem and hardware graphics |
 | Fault handling | Watchdog and simulated conveyor fault response | Physical sensors, drives and safety validation |
 | Industry packs | Resolver and scoped industrial monitor/conveyor boot examples | Remaining pack dependencies and end-to-end qualification |
-| Small devices | RISC-V 32 protected 2.5 MiB RAM QEMU target | Testing on actual boards |
+| Small devices | RISC-V 32 protected 2.5 MiB RAM QEMU target; C-DAC ARIES v3.0 / THEJAS32 RV32IM 250 KiB SRAM Native RT cross-compile &amp; ISA validation | Testing on actual boards |
 | Android / Windows | Partial interface foundations | Ordinary applications do not yet run |
 | Accelerators | HMEM and accelerator job contracts, CPU-backed foundations | Actual GPU/NPU execution, complete DMA isolation and device-memory backends |
+
+### Indigenous RISC-V silicon (C-DAC VEGA / THEJAS32 & SHAKTI)
+
+![Bharat-OS indigenous RISC-V platform composition](docs/assets/architecture/indigenous-riscv-platforms.svg)
+
+Bharat-OS composes a single kernel tree across indigenous Indian RISC-V platforms: **C-DAC ARIES v3.0 (THEJAS32 / VEGA ET1031 RV32IM)** via a 250 KiB SRAM-resident Machine-mode Native RT profile (`BHARAT_PROFILE_NONE` + `BHARAT_COMPACT_RT_PROFILE`, with BootROM reservation and 2 MiB non-XIP SPI flash), and **IIT Madras SHAKTI (E/C/I-Class RV64)** via `shakti-ref` presets and `shakti_sdk` compatibility shims. See [platform/boards/aries_v3/](platform/boards/aries_v3/README.md) and [SHAKTI integration plan](docs/architecture/SHAKTI_BHARAT_OS_IMPLEMENTATION_PLAN.md).
 
 Linux targets exist for x86_64, ARM64, ARM32 and RISC-V 64; the PR-fast gate includes the first three. RISC-V 64 requires a verified scalar toolchain until complete vector-state support exists.
 

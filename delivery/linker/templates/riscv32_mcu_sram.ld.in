@@ -1,0 +1,153 @@
+/* Generated Bharat-OS Linker Script for SRAM-Resident RISC-V 32 MCU (Machine-Mode)
+ * Target Board: {{ board.board }}
+ * SoC: {{ board.soc }} ({{ board.architecture }} / {{ board.cpu }})
+ * Boot Model: SRAM-resident (BootROM copies SPI flash / UART image into SRAM)
+ */
+
+OUTPUT_FORMAT("elf32-littleriscv")
+OUTPUT_ARCH(riscv)
+ENTRY({{ board.boot.entry }})
+
+MEMORY
+{
+{% for name, region in board.memory.items() %}
+  {% if region.type != "reserved" %}
+  {{ name | upper }} ({% if region.executable and region.writable %}rwx{% elif region.executable %}rx{% elif region.writable %}rwx{% else %}r{% endif %}) : ORIGIN = 0x{{ "%08X" % region.origin }}, LENGTH = {{ region.length // 1024 }}K
+  {% endif %}
+{% endfor %}
+}
+
+__stack_size = {{ board.runtime.kernel_stack }};
+__app_stack_size = {{ board.runtime.application_stack }};
+__heap_size = {{ board.runtime.heap }};
+__sram_origin = ORIGIN({{ ram_region_name | upper }});
+__sram_length = LENGTH({{ ram_region_name | upper }});
+__sram_end = __sram_origin + __sram_length;
+__stack_top = __sram_end;
+__stack_limit = __stack_top - __stack_size;
+
+{% for res in reserved_regions %}
+__{{ res.name }}_start = 0x{{ "%08X" % res.origin }};
+__{{ res.name }}_end = 0x{{ "%08X" % res.end }};
+{% endfor %}
+
+SECTIONS
+{
+  /* ── Entry Point & Trap Vectors (SRAM-resident) ────────────────── */
+  .init : ALIGN({{ board.boot.vector_alignment }})
+  {
+    __image_start = .;
+    __sram_code_start = .;
+    KEEP(*(.text.init))
+    KEEP(*(.text.boot))
+  } > {{ ram_region_name | upper }}
+
+  /* ── Executable Code (SRAM-resident) ───────────────────────────── */
+  .text : ALIGN(4)
+  {
+    *(.text)
+    *(.text.*)
+    *(.fixup)
+    . = ALIGN(4);
+    __sram_code_end = .;
+  } > {{ ram_region_name | upper }}
+
+  /* ── Read-Only Data & Service Tables (SRAM-resident) ───────────── */
+  .rodata : ALIGN(4)
+  {
+    __rodata_start = .;
+    *(.rodata)
+    *(.rodata.*)
+
+    . = ALIGN(4);
+    __ex_table_start = .;
+    KEEP(*(__ex_table))
+    __ex_table_end = .;
+
+    . = ALIGN(4);
+    __start_bharat_services = .;
+    KEEP(*(bharat_services))
+    __stop_bharat_services = .;
+
+    . = ALIGN(4);
+    __kern_tests_start = .;
+    KEEP(*(.kern_tests))
+    __kern_tests_end = .;
+
+    . = ALIGN(4);
+    __subsys_tests_start = .;
+    KEEP(*(.subsys_tests))
+    __subsys_tests_end = .;
+    __rodata_end = .;
+  } > {{ ram_region_name | upper }}
+
+  /* ── Initialized Data (SRAM-resident, no Flash LMA copy) ───────── */
+  .data : ALIGN(4)
+  {
+    __data_start = .;
+    *(.data)
+    *(.data.*)
+    *(.sdata)
+    *(.sdata.*)
+    . = ALIGN(4);
+    __data_end = .;
+  } > {{ ram_region_name | upper }}
+
+  __data_load = LOADADDR(.data);
+  __image_end = __data_end;
+  PROVIDE(__global_pointer$ = __data_start + 0x800);
+
+  /* ── Zero-Initialized Data (BSS in SRAM) ───────────────────────── */
+  .bss (NOLOAD) : ALIGN(4)
+  {
+    bss_start = .;
+    __bss_start = .;
+    *(.sbss)
+    *(.sbss.*)
+    *(.bss)
+    *(.bss.*)
+    *(COMMON)
+    . = ALIGN(4);
+    bss_end = .;
+    __bss_end = .;
+  } > {{ ram_region_name | upper }}
+
+  /* ── Persistent storage (empty/optional on SRAM-resident MCU) ──── */
+  .pstore (NOLOAD) : ALIGN(4)
+  {
+    _pstore_start = .;
+    KEEP(*(.pstore))
+    . = ALIGN(4);
+    _pstore_end = .;
+  } > {{ ram_region_name | upper }}
+
+  /* ── Static Heap Reservation ───────────────────────────────────── */
+  .heap (NOLOAD) : ALIGN(8)
+  {
+    __heap_start = .;
+    . = . + __heap_size;
+    __heap_end = .;
+  } > {{ ram_region_name | upper }}
+
+  . = ALIGN(8);
+  __static_end = .;
+  kernel_end = .;
+  _end = .;
+
+  /* ── Link-Time Verification Assertions ─────────────────────────── */
+  ASSERT(__static_end <= __stack_limit,
+         "ERROR: Bharat-OS SRAM overflow: code + rodata + data + bss + heap + stack exceeds usable SRAM")
+  ASSERT(__stack_top <= __sram_end,
+         "ERROR: Bharat-OS stack top exceeds usable SRAM boundary (BootROM collision)")
+{% for res in reserved_regions %}
+  ASSERT(__static_end <= __{{ res.name }}_start && __stack_top <= __{{ res.name }}_start,
+         "ERROR: Bharat-OS image collides with reserved region {{ res.name }}")
+{% endfor %}
+
+  /DISCARD/ :
+  {
+    *(.comment)
+    *(.eh_frame)
+    *(.eh_frame_hdr)
+  }
+}
