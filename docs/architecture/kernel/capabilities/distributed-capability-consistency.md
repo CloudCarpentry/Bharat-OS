@@ -2,7 +2,7 @@
 title: Distributed Capability Consistency
 status: Draft
 owner: Documentation Working Group
-last_updated: 2026-12-26
+last_updated: 2027-01-02
 tags:
   - architecture
   - capability
@@ -17,7 +17,7 @@ version: 0.4
 
 ### Contract Status
 - **Implemented**: sharing and revoking between CPUs, in `core/kernel/src/cap/cap_remote.c`, for memory and endpoint capabilities.
-- **Validated**: on ARM64, x86_64 and RISC-V by the four-CPU boot check behind `SMP_CAP_MASK`, and by `host_test_capability_ownership` and `host_test_cap_copies`. The `*_smp_fault_headless` targets stop a CPU while capabilities are shared with it, fetched from it and revoked.
+- **Validated**: on ARM64, x86_64 and RISC-V by the four-CPU boot check behind `SMP_CAP_MASK`, and by `host_test_capability_ownership` and `host_test_cap_copies`. `host_test_cap_stress` compares two million random operations with a model, where CPUs stop answering and entries are in use during a revoke. The `*_smp_fault_headless` targets stop a CPU while capabilities are shared with it, fetched from it and revoked.
 - **Mappings**: a revoke also removes the memory mappings and DMA mappings made through the capability, on every architecture. See section 6 for what is covered.
 - **Not implemented**: recovery from a crashed CPU.
 
@@ -93,7 +93,7 @@ A revoke asks nobody if no entry below the revoked one was ever shared with anot
 
 A CPU that waits keeps serving requests, so two CPUs may revoke at the same time, including parts of the same tree. All requests may be repeated.
 
-A CSpace that is destroyed revokes its entries that other CPUs hold children of. Its remaining children are handed to the parent of the destroyed entry, so revoking an ancestor still reaches them.
+A CSpace that is destroyed revokes its entries that other CPUs hold children of. Its remaining children are handed to the parent of the destroyed entry, so revoking an ancestor still reaches them. If a revoke of one of its entries did not finish, nobody could repeat it later, so the end of the CSpace finishes it. Until that succeeds the CSpace stays.
 
 ### Capabilities in Messages
 
@@ -115,7 +115,7 @@ A program computes on any CPU, but only its home CPU may use its CSpace. A call 
 
 1. `cap_use_here()` looks for a copy on this CPU. If there is none, it asks the home CPU with `FETCH_COPY`.
 2. The home CPU checks the entry, records the other CPU in `remote_child_cores`, and answers with a child that has the same rights. The child lives in a table that belongs to the other CPU's kernel. No program can name it.
-3. The other CPU looks up the copy as it would look up any capability, for every call.
+3. The other CPU looks up the copy as it would look up any capability, for every call. The numbers of copies repeat as those of handles do, and all programs on a CPU have their copies in the same table. So the lookup also compares the parent that the copy names with the CSpace and the handle that the program used. The number alone would in the end name the copy of another program.
 
 A revoke treats the copy like any other child on another CPU, so **no use can succeed that begins after the revoke has returned**. The same holds when the program ends. It also means that a revoke of a capability that was used on another CPU has to ask that CPU, and fails if it does not answer.
 

@@ -255,8 +255,9 @@ kstatus_t cap_table_destroy(capability_table_t* table) {
     }
     for (uint32_t i = 0U; i < cap_table_slots(table); ++i) {
         capability_entry_t *e = cap_table_entry(table, i);
-        /* A child on another CPU could not be found any more once its parent is gone */
-        if (e->in_use != 0U && e->remote_child_cores != 0U &&
+        /* A child on another CPU could not be found any more once its parent is gone. And nobody
+         * could repeat a revoke that did not finish. */
+        if (e->in_use != 0U && (e->remote_child_cores != 0U || e->state != CAP_STATE_LIVE) &&
             cap_table_revoke(table, e->id | (e->generation << BH_CAP_GEN_SHIFT)) != 0) {
             return K_ERR_TIMEOUT; /* Stay registered, so that revoking an ancestor still works */
         }
@@ -295,7 +296,7 @@ kstatus_t cap_table_destroy(capability_table_t* table) {
 
     for (uint32_t i = 0U; i < cap_table_slots(table); ++i) {
         capability_entry_t *e = cap_table_entry(table, i);
-        if (e->in_use != 0U && e->state == CAP_STATE_LIVE) {
+        if (e->in_use != 0U) { /* also if another CPU began a revoke meanwhile */
             cap_object_ref_release(e->type, e->object_ref, e->rights);
             e->state = CAP_STATE_FREE;
             e->in_use = 0U;

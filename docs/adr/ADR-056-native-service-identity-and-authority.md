@@ -246,7 +246,9 @@ change another contributor's shared interfaces.
   missing operation means denial.
 - Services receive a capability with every request, so slots are reused often. A
   handle comes back after its slot was used 65,535 times. A service must drop a
-  handle that it closed or that fails a check, and not keep it for later.
+  handle that it closed or that fails a check, and not keep it for later. An old
+  handle can only name another capability of the same service, never one of
+  another program.
 - Until they are replaced, the current permissive service
   resolvers are blockers, not production adapters; native CAN registration,
   controller binding, authenticated frame exchange, and unauthorized-client
