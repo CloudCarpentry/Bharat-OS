@@ -7,10 +7,12 @@ static int i2c_msg_valid(i2c_msg_t *msg, i2c_controller_t *ctrl) {
     if (i2c_validate_addr(msg->addr) != 0) return -1;
     if (msg->buf == NULL && msg->len != 0) return -1;
     if (i2c_validate_msg_flags(ctrl, msg->flags) != 0) return -1;
+    /* Reject a 10-bit address submitted as a 7-bit transaction. */
+    if (!(msg->flags & I2C_M_TEN) && msg->addr > 0x7F) return -1;
     /* Capability check: 10-bit transfers require controller support. */
     if (msg->flags & I2C_M_TEN) {
         if (!ctrl || !ctrl->ops || !ctrl->ops->functionality) return -1;
-        if (!(ctrl->ops->functionality(ctrl) & 0x00000001u)) return -1;
+        if (!(ctrl->ops->functionality(ctrl) & I2C_FUNC_TENBIT)) return -1;
     }
     return 0;
 }
@@ -52,6 +54,7 @@ int i2c_master_send(i2c_device_t *client, const char *buf, int count) {
 
 int i2c_bus_recover(i2c_controller_t *ctrl) {
     if (!ctrl || !ctrl->ops || !ctrl->ops->recover_bus) return I2C_ERR_UNSUPPORTED;
+    if (!i2c_controller_is_registered(ctrl)) return I2C_ERR_UNSUPPORTED;
     return ctrl->ops->recover_bus(ctrl);
 }
 

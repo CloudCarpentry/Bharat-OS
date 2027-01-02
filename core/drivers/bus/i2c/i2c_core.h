@@ -16,7 +16,18 @@ typedef struct i2c_controller {
     const i2c_controller_ops_t *ops;
     void *dev_data;
     int removed; /* set by i2c_controller_unregister */
+    uint16_t generation; /* registry slot generation at registration; 0 = unregistered */
 } i2c_controller_t;
+
+/* Controller capability bits (advertised via functionality()). */
+#define I2C_FUNC_I2C          0x00000001u
+#define I2C_FUNC_TENBIT       0x00000001u  /* alias: bit 0 = ten-bit support (legacy) */
+#define I2C_FUNC_RECV_LEN     0x00000002u
+#define I2C_FUNC_NO_RD_ACK    0x00000004u
+#define I2C_FUNC_IGNORE_NAK   0x00000008u
+#define I2C_FUNC_REV_DIR_ADDR 0x00000010u
+#define I2C_FUNC_NOSTART      0x00000020u
+#define I2C_FUNC_STOP         0x00000040u
 
 /* Error codes (negative return values) */
 #define I2C_OK 0
