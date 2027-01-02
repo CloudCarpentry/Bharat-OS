@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <assert.h>
+#include <stdint.h>
 
 #include "bharat/stacks/storage/fs/flash.h"
 #include "bharat/stacks/storage/fs/virt_nor.h"
