@@ -110,6 +110,20 @@ target_include_directories(bharat_libbridge PUBLIC
 target_link_libraries(bharat_libbridge PUBLIC bharat_freestanding)
 bharat_configure_userspace_library(bharat_libbridge)
 
+# ---------------------------------------------------------
+# bharat_libfirewall (bounded IPv4/IPv6 packet filtering)
+# ---------------------------------------------------------
+add_library(bharat_libfirewall STATIC
+    firewall/bh_firewall.c
+)
+target_include_directories(bharat_libfirewall PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/firewall
+    ${CMAKE_CURRENT_SOURCE_DIR}/bridge
+    ${CMAKE_CURRENT_SOURCE_DIR}/packet/include
+)
+target_link_libraries(bharat_libfirewall PUBLIC bharat_libbridge bharat_freestanding)
+bharat_configure_userspace_library(bharat_libfirewall)
+
 add_subdirectory(handle)
 add_subdirectory(elf)
 add_subdirectory(syscall)
