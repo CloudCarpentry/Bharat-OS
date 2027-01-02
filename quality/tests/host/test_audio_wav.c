@@ -6,6 +6,10 @@
 
 #include "bharat/stacks/media/audio/bh_wav.h"
 
+#ifndef SIZE_MAX
+#define SIZE_MAX ((size_t)-1)
+#endif
+
 #define WAV_BUF_CAP 512u
 
 static void put_le16(uint8_t *out, uint16_t value) {

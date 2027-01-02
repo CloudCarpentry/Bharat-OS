@@ -130,7 +130,7 @@ bh_audio_status_t bh_pcm_convert_from_s16(const int16_t *src,
     }
     const size_t frame_bytes =
         bh_pcm_frame_bytes(dst_desc->format, dst_desc->channels);
-    if (frame_bytes == 0u || src_frames > (SIZE_MAX / frame_bytes)) {
+    if (frame_bytes == 0u || src_frames > (((size_t)-1) / frame_bytes)) {
         return BH_AUDIO_ERR_OVERFLOW;
     }
     const size_t required = src_frames * frame_bytes;
@@ -164,7 +164,7 @@ bh_audio_status_t bh_pcm_mono_to_stereo(const int16_t *src, size_t src_frames,
     if (src == NULL || dst == NULL) {
         return BH_AUDIO_ERR_INVALID_ARGUMENT;
     }
-    if (src_frames > (SIZE_MAX / 2u) ||
+    if (src_frames > (((size_t)-1) / 2u) ||
         (src_frames * 2u) > dst_capacity_frames) {
         return BH_AUDIO_ERR_CAPACITY;
     }
@@ -331,7 +331,7 @@ size_t bh_pcm_resample_output_frames(size_t src_frames, uint32_t src_rate,
     const uint64_t numerator =
         (uint64_t)src_frames * (uint64_t)dst_rate + (uint64_t)src_rate - 1u;
     const uint64_t frames = numerator / (uint64_t)src_rate;
-    if (frames > (uint64_t)SIZE_MAX) {
+    if (frames > (uint64_t)(size_t)-1) {
         return 0u;
     }
     return (size_t)frames;
@@ -362,7 +362,7 @@ bh_audio_status_t bh_pcm_resample_linear(const int16_t *src,
     const uint64_t out64 =
         ((uint64_t)src_frames * (uint64_t)dst_rate + (uint64_t)src_rate - 1u) /
         (uint64_t)src_rate;
-    if (out64 > (uint64_t)SIZE_MAX) {
+    if (out64 > (uint64_t)(size_t)-1) {
         return BH_AUDIO_ERR_OVERFLOW;
     }
     const size_t out_count = (size_t)out64;
