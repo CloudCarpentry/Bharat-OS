@@ -77,6 +77,11 @@ bharat_configure_userspace_library(bharat_libgfx)
 
 add_subdirectory(image)
 add_subdirectory(deflate)
+# Secure ZIP archive reader. Products without archive support compile it out.
+option(BHARAT_ENABLE_ZIP "Build secure ZIP archive reader" ON)
+if(BHARAT_ENABLE_ZIP)
+    add_subdirectory(zip)
+endif()
 
 # ---------------------------------------------------------
 # Subdirectories that define specific libs
