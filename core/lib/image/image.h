@@ -33,6 +33,9 @@ extern "C" {
 #ifndef BH_IMAGE_ENABLE_DEFLATE
 #define BH_IMAGE_ENABLE_DEFLATE 1
 #endif
+#ifndef BH_IMAGE_ENABLE_JPEG
+#define BH_IMAGE_ENABLE_JPEG 1
+#endif
 #ifndef BH_DEFLATE_WINDOW_BITS
 #define BH_DEFLATE_WINDOW_BITS 15
 #endif

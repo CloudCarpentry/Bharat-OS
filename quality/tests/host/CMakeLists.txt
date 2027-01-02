@@ -477,11 +477,12 @@ target_include_directories(host_test_media_player PRIVATE
 add_test(NAME host_test_media_player COMMAND host_test_media_player)
 set_tests_properties(host_test_media_player PROPERTIES LABELS "media;core")
 
-# BH-MEDIA-P1-001A portable image library host tests
-foreach(img_test test_image_basic test_image_transforms test_image_malformed)
+# BH-MEDIA-P1-001A/C portable image library host tests
+foreach(img_test test_image_basic test_image_transforms test_image_malformed test_image_jpeg)
     add_executable(${img_test}
         ${CMAKE_SOURCE_DIR}/quality/tests/host/image/${img_test}.c
         ${CMAKE_SOURCE_DIR}/core/lib/image/image.c
+        ${CMAKE_SOURCE_DIR}/core/lib/image/jpeg.c
         ${CMAKE_SOURCE_DIR}/core/lib/deflate/deflate.c
     )
     target_include_directories(${img_test} PRIVATE
@@ -493,6 +494,21 @@ foreach(img_test test_image_basic test_image_transforms test_image_malformed)
     add_test(NAME host_${img_test} COMMAND ${img_test})
     set_tests_properties(host_${img_test} PROPERTIES LABELS "image;media" WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 endforeach()
+
+add_executable(test_image_jpeg_disabled
+    ${CMAKE_SOURCE_DIR}/quality/tests/host/image/test_image_jpeg_disabled.c
+    ${CMAKE_SOURCE_DIR}/core/lib/image/image.c
+    ${CMAKE_SOURCE_DIR}/core/lib/deflate/deflate.c
+)
+target_include_directories(test_image_jpeg_disabled PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/lib/image
+    ${CMAKE_SOURCE_DIR}/core/lib/deflate
+    ${CMAKE_SOURCE_DIR}/core/lib/gfx
+)
+target_compile_definitions(test_image_jpeg_disabled PRIVATE BH_IMAGE_ENABLE_JPEG=0)
+target_compile_options(test_image_jpeg_disabled PRIVATE -Wall -Wextra)
+add_test(NAME host_test_image_jpeg_disabled COMMAND test_image_jpeg_disabled)
+set_tests_properties(host_test_image_jpeg_disabled PROPERTIES LABELS "image;media" WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
 add_executable(host_test_edid test_edid.c ${CMAKE_SOURCE_DIR}/core/kernel/src/display/edid.c)
 target_include_directories(host_test_edid PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/include)
