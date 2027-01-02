@@ -47,6 +47,12 @@ typedef struct {
     uint32_t persistent_error_token_from_block;
     uint32_t remove_during_read_at_block;   /* detach while delivering this data block */
     uint64_t remove_after_command;          /* card absent after this many commands */
+    uint32_t write_crc_at_block;
+    uint32_t persistent_write_crc_from_block;
+    uint32_t write_error_at_block;
+    uint32_t persistent_write_error_from_block;
+    uint32_t remove_during_write_at_block;
+    uint32_t write_protect_at_cmd;
 } bh_sd_vcard_faults_t;
 
 typedef struct {
@@ -59,6 +65,15 @@ typedef struct {
     bool provide_cmd8;
     bool cmd18_supported;
     bool cmd16_supported;
+    bool cmd24_supported;
+    bool cmd25_supported;
+    bool write_protected;
+    bool read_only;
+    uint64_t busy_duration_ns;
+    uint64_t write_busy_ns;
+    uint64_t busy_ns;
+    uint64_t busy_time_ns;
+    uint64_t io_timeout_ns;
 
     bool use_custom_cid;
     uint8_t cid[16];
@@ -107,14 +122,20 @@ typedef struct {
     uint64_t data_block_count;
     uint32_t cmd16_calls;
     uint32_t cmd18_calls;
+    uint32_t cmd24_calls;
+    uint32_t cmd25_calls;
     uint64_t blocks_served;
     uint64_t bytes_served;
+    uint64_t blocks_written;
+    uint64_t bytes_written;
 
     /* Pending data transfer. */
     uint8_t pending_kind; /* 0 none, 1 block, 2 SCR */
     bool pending_multi;
     uint64_t pending_lba;
     uint32_t pending_len;
+    uint64_t busy_until_ns;
+    uint64_t write_data_block_count;
 
     /* Sparse storage. */
     uint32_t page_count;

@@ -92,12 +92,17 @@ typedef enum {
     BH_SD_CMD_SET_BLOCKLEN = 16,
     BH_SD_CMD_READ_SINGLE_BLOCK = 17,
     BH_SD_CMD_READ_MULTIPLE_BLOCK = 18,
+    BH_SD_CMD_WRITE_SINGLE_BLOCK = 24,
+    BH_SD_CMD_WRITE_MULTIPLE_BLOCK = 25,
     BH_SD_CMD_SEND_SCR = 51,
     BH_SD_CMD_APP_CMD = 55,
     BH_SD_CMD_READ_OCR = 58,
     BH_SD_CMD_ACMD41_SD_SEND_OP_COND = 41,
     BH_SD_CMD_ACMD51_SEND_SCR = 51
 } bh_sd_cmd_index_t;
+
+/* Convenience aliases. */
+#define BH_SD_CMD_WRITE_BLOCK BH_SD_CMD_WRITE_SINGLE_BLOCK
 
 typedef enum {
     BH_SD_MODE_SPI = 0,
@@ -169,6 +174,11 @@ typedef struct {
                                 size_t data_len,
                                 bool *token_ok,
                                 uint16_t *crc16);
+    bh_sd_status_t (*write_data)(void *ctx,
+                                 const uint8_t *data,
+                                 size_t data_len,
+                                 uint16_t crc16,
+                                 uint8_t *response_token);
     bool (*card_present)(void *ctx);
 } bh_sd_transport_ops_t;
 
@@ -318,6 +328,7 @@ typedef struct {
     uint64_t io_timeout_ns;
     bool verify_crc;
     bool enable_cmd18;
+    bool enable_cmd25;
 } bh_sd_config_t;
 
 void bh_sd_config_default(bh_sd_config_t *cfg);
@@ -336,6 +347,8 @@ typedef struct {
     bool block_addressed;
     bool is_sdhc;
     bool is_sdxc;
+    bool write_protected;
+    bool temporary_write_protect;
 
     uint32_t init_commands;
     uint32_t acmd41_polls;
@@ -383,6 +396,14 @@ bh_sd_status_t bh_sd_read_blocks(bh_sd_card_t *card,
                                  uint32_t count,
                                  void *buf);
 bh_sd_status_t bh_sd_read_block(bh_sd_card_t *card, uint64_t lba, void *buf);
+
+/* Checked block writes. The card must be READY, writable and the range must
+ * fit. Multi-block writes use CMD25 when enabled and supported. */
+bh_sd_status_t bh_sd_write_blocks(bh_sd_card_t *card,
+                                  uint64_t lba,
+                                  uint32_t count,
+                                  const void *buf);
+bh_sd_status_t bh_sd_write_block(bh_sd_card_t *card, uint64_t lba, const void *buf);
 
 /* Overflow-safe address translation for CMD17/CMD18. */
 bh_sd_status_t bh_sd_translate_block_address(const bh_sd_card_t *card,
