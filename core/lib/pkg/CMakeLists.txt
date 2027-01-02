@@ -14,6 +14,7 @@ target_include_directories(bharat_pkg PUBLIC
     ${CMAKE_SOURCE_DIR}/interface/include
     ${CMAKE_SOURCE_DIR}/interface
     ${CMAKE_SOURCE_DIR}/third_party/tf-psa-crypto/upstream/include
+    ${CMAKE_SOURCE_DIR}/third_party/tf-psa-crypto/upstream/drivers/builtin/include
 )
 target_link_libraries(bharat_pkg PUBLIC
     bharat_zip
