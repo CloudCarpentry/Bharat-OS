@@ -18,5 +18,6 @@ Key requirements:
 - **Config**: Never edit or commit generated `bharat_config.h`; modify `core/kernel/include/bharat_config.h.in`.
 - **Tooling**: Strongly prefer `nirmaan` (`.\nirmaan.ps1` on Windows, `./nirmaan` on Linux, or `python tools/nirmaan/cli.py`) for all builds, smoke tests (`build <target> --smoke`), runs, board verifications (`verify --all-boards`), and demos (`demo <target>`).
 - **Validation**: Ensure QEMU system emulators (`x86_64`, `aarch64`, `riscv64`, `arm`, `riscv32`) are installed for all 5 target architectures. Run `python3 tools/agents/verify.py` and `python3 tools/run_qemu_matrix.py --headless --smoke --all-arch`.
+- **Freestanding C and libraries**: Follow section 5 of `AGENTS.md`. Do not add host libc `string.h`/memory dependencies to freestanding code, duplicate string implementations, or expose kernel-private includes to portable libraries. Verify freestanding compile and link, check symbols, and include **Freestanding and Dependency Safety** evidence in the PR.
 - **Honesty**: Report unavailable targets or missing toolchains as BLOCKED, never as PASS.
 

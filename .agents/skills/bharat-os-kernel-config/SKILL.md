@@ -48,6 +48,18 @@ switch of each. When you add or change an option:
 5. **A target with `pack:` sets no switch of a part, no service and no `BHARAT_MAX_CORES`.** Change the pack (`target.cpus` for the CPUs).
 6. Run `python3 -m tools.pack_resolver check` and `python3 -m pytest -q quality/tests/pack_resolver`.
 
+## Freestanding Dependency and Include-Path Rules
+
+- `target_compile_options(... -ffreestanding -nostdlib)` does not by itself prove a freestanding final link. Validate the link separately with the correct target libraries.
+- Keep public and private target include directories separated. Do not add broad include paths that shadow compiler or runtime headers.
+- Do not reorder global include paths to hide a module-specific build failure.
+- Do not expose kernel-private include directories (for example `core/kernel/include`) to portable libraries, SDKs, or user-space applications.
+- Follow the existing library target dependency model. Link the authoritative Bharat-OS library target that owns the required string or memory implementation.
+- Never create a new generic `string.c` or `string.h`, add manual `extern` declarations, or add weak fallbacks to hide a link error.
+- Check CMake target linkage and boundaries with `python3 tools/lint/check_cmake_dependencies.py` and `python3 tools/lint/check_layer_references.py --strict --baseline tools/lint/baselines/layer_references.allowlist`.
+
+See section 5 of `AGENTS.md` for the full rule.
+
 ## Verification Procedure
 
 1. Modify `core/kernel/include/bharat_config.h.in` or `CMakeLists.txt`.

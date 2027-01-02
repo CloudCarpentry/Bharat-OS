@@ -65,6 +65,19 @@ Run them on Linux or WSL2. They do not build on native Windows, where `verify.py
    ./build/host-test/quality/tests/host/test_pmm_pcache
    ```
 
+## Freestanding Safety: Host Tests Must Not Hide Production Dependencies
+
+Hosted tests may use system libc, but they can hide native build failures. The host provides `memcpy`, `memset`, division helpers, and headers that freestanding targets do not.
+
+- Compile the real production implementation in the host test. Do not replace production memory dependencies with unrelated test-only implementations.
+- Keep hosted and freestanding backends clearly separated.
+- After host tests pass, run a freestanding compile and dependency-symbol audit on the production sources.
+- Use `nm`, linker maps, or equivalent tooling to find unresolved or duplicate symbols.
+- Run ASan and UBSan where available, and confirm that required memory operations resolve to the intended Bharat-OS implementation.
+- Never report a host-test PASS as a cross-architecture build PASS. If a toolchain or emulator is unavailable, report that check as `BLOCKED` or `NOT_RUN`.
+
+See section 5 of `AGENTS.md` for the full mandatory rule.
+
 ## Authoring New Host Tests
 
 When adding a host test for new or modified functionality:
