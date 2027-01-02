@@ -25,6 +25,7 @@ python3 tools/agents/context_pack.py --area <area-name> --format compact
 2. **Safety**: Align memory, use `nullptr`, and `memset_explicit` for sensitive buffers.
 3. **Profiles**: Support MMU_FULL, MMU_LITE, and MPU/PMP or fail closed (`BH_STATUS_ERR_UNSUPPORTED`).
 4. **Build System**: Never commit `bharat_config.h` or generated syscall files. Modify `bharat_config.h.in`.
+5. **Freestanding C and String/Memory Safety**: Follow section 5 of `AGENTS.md`. No host libc `<string.h>` in freestanding production code, no duplicate `string.c`/`string.h`, no header shadowing, no kernel-private include leakage. Verify freestanding compile and link (including 32-bit runtime helpers) and report **Freestanding and Dependency Safety** evidence. Host-test PASS is never cross-architecture build PASS.
 
 ## Verification & Done Criteria
 ```bash

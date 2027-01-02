@@ -41,6 +41,17 @@ python3 tools/lint/check_layer_references.py --strict --baseline tools/lint/base
 python3 tools/lint/check_cmake_dependencies.py
 ```
 
+### Step 2b: Freestanding Compile, Link and Dependency-Symbol Audit
+
+For any change touching production C code, build files, drivers, libraries, or architecture code:
+
+- Confirm every new include resolves to the intended header and layer.
+- Compile the changed production objects with the repository's freestanding flags (`-ffreestanding`, approved `-fno-builtin` equivalent, `-Wall`, `-Wextra`, `-Werror=implicit-function-declaration`).
+- Perform an independent freestanding link check with the correct target libraries and `-nostdlib` where applicable. `-nostdlib` in `target_compile_options` is not a link check.
+- Audit undefined and duplicate symbols with `nm`, linker maps, or equivalent tooling. Check for compiler-generated `memcpy`/`memset` calls and 32-bit runtime helpers such as 64-bit division.
+- Attempt supported cross-architecture builds when toolchains are available.
+- Report unavailable cross-compilation or QEMU checks as `BLOCKED` or `NOT_RUN` with the exact cause. A host-test PASS is never a cross-architecture build PASS.
+
 ### Step 3: Syscall ABI Verification (Mandatory for ABI/Syscall Changes)
 ```bash
 python3 tools/abi/syscall_abi.py --check
@@ -83,3 +94,8 @@ Every completion report must contain this exact verification matrix:
 | QEMU ARM32 | MMU-Lite Headless | `run_qemu_matrix.py --arch arm32` | PASS/BLOCKED | Emitted boot marker |
 | QEMU RISC-V32 | MMU-Lite Headless | `run_qemu_matrix.py --arch riscv32` | PASS/BLOCKED | Emitted boot marker |
 | All-Arch Gate | 5 Architectures | `run_qemu_matrix.py --all-arch` | PASS/BLOCKED | Summary verdict |
+| Freestanding compile | Changed production objects | Target freestanding compile command | PASS/FAIL/NOT_RUN | Flags and object results |
+| Freestanding link | Changed native target | Independent link with `-nostdlib` | PASS/FAIL/NOT_RUN | Target libraries and linker result |
+| Symbol audit | Undefined/duplicate symbols | `nm` or linker map | PASS/FAIL | Intended memory implementations only |
+
+Every PR must also include a dedicated section titled **Freestanding and Dependency Safety** as listed in section 5.8 of `AGENTS.md`.
