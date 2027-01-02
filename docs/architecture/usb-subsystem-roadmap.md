@@ -29,6 +29,9 @@ This document defines the phased implementation plan for USB support in Bharat-O
 - Core descriptors, device tree topology, enumeration state machine skeleton, hub awareness.
 
 ### Phase U2: xHCI Production Slice
+- Portable xHCI TRB codec, command/transfer rings, multi-segment event ring
+  consumer, transaction lifecycle manager and simulated controller baseline
+  (BH-USB-P0-005A; host-tested, no PCI/MMIO/DMA/interrupt integration).
 - Real host controller integration, port detection, control transfers, descriptor reading.
 
 ### Phase U3: HID Support
