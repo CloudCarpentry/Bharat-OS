@@ -1,7 +1,12 @@
 #include "bharat/stacks/storage/fs/virt_nor.h"
-#include <stdlib.h>
 #include <string.h>
-#include <stdint.h>
+
+#if defined(__STDC_HOSTED__) && __STDC_HOSTED__
+#include <stdlib.h>
+#else
+#include "slab.h"
+#endif
+#include "bharat/stacks/storage/fs/flash.h"
 
 /* ---- Internal helpers ---- */
 
@@ -207,7 +212,11 @@ flash_result_t virt_nor_init(virt_nor_t *nor, const virt_nor_config_t *config) {
     if (res != FLASH_OK) return res;
 
     /* Allocate backing memory (erased state = 0xFF) */
+#if defined(__STDC_HOSTED__) && __STDC_HOSTED__
     nor->data = (uint8_t *)malloc(config->total_size);
+#else
+    nor->data = (uint8_t *)kmalloc(config->total_size);
+#endif
     if (!nor->data) return FLASH_ERR_NO_SPACE;
     memset(nor->data, 0xFF, config->total_size);
 
@@ -215,9 +224,18 @@ flash_result_t virt_nor_init(virt_nor_t *nor, const virt_nor_config_t *config) {
 
     /* Allocate erase cycle tracking */
     uint32_t num_blocks = config->total_size / config->block_size;
+#if defined(__STDC_HOSTED__) && __STDC_HOSTED__
     nor->erase_cycles = (uint32_t *)calloc(num_blocks, sizeof(uint32_t));
+#else
+    nor->erase_cycles = (uint32_t *)kmalloc(num_blocks * sizeof(uint32_t));
+    if (nor->erase_cycles) memset(nor->erase_cycles, 0, num_blocks * sizeof(uint32_t));
+#endif
     if (!nor->erase_cycles) {
+#if defined(__STDC_HOSTED__) && __STDC_HOSTED__
         free(nor->data);
+#else
+        kfree(nor->data);
+#endif
         nor->data = NULL;
         return FLASH_ERR_NO_SPACE;
     }
@@ -243,8 +261,13 @@ flash_result_t virt_nor_init(virt_nor_t *nor, const virt_nor_config_t *config) {
 
 void virt_nor_destroy(virt_nor_t *nor) {
     if (!nor) return;
+#if defined(__STDC_HOSTED__) && __STDC_HOSTED__
     free(nor->data);
     free(nor->erase_cycles);
+#else
+    kfree(nor->data);
+    kfree(nor->erase_cycles);
+#endif
     nor->data = NULL;
     nor->erase_cycles = NULL;
 }
