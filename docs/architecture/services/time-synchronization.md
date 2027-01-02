@@ -21,6 +21,22 @@ see_also:
 
 ![Clock synchronization paths](../../assets/architecture/timing/time-synchronization-plane.svg)
 
+**BH-TIME-003A host PTP foundation.** The PTP protocol path is isolated into
+a bounded PTPv2 codec, fixed-point timestamp estimator and virtual network.
+The initial profile accepts Sync, Follow_Up, Delay_Req, Delay_Resp and
+Announce packets in domain-scoped, 16-bit sequence-correlated forms. Peer
+delay, BMCA, transparent clocks, one-step-only operation and specialized
+telecom profiles are explicitly unsupported.
+
+The PTP engine provides two-step end-to-end correlation, correction-field
+processing, path-delay and offset candidates, bounded sample history, stale
+reference detection, holdover and candidate drift reporting. It has no
+clock-control authority and does not change monotonic, realtime or scheduler
+state. The PTP driver exposes an explicit hardware backend contract; without a
+backend it reports unsupported/unavailable, and only a deterministic simulated
+backend is provided for host tests. Actual NIC PHC/PHC adjustment and physical
+cross-timestamp integration remain out of scope.
+
 | Layer | Responsibility |
 |---|---|
 | Architecture / HAL | Stable monotonic clock and qualified counter/event capabilities |

@@ -1447,6 +1447,22 @@ target_compile_options(test_ntp_client PRIVATE -UNDEBUG -Wall -Wextra -Werror -p
 add_test(NAME host_test_ntp_client COMMAND test_ntp_client)
 set_tests_properties(host_test_ntp_client PROPERTIES LABELS "time;ntp;service")
 
+add_executable(test_ptp_003a
+    services/test_ptp_003a.c
+    ${CMAKE_SOURCE_DIR}/core/services/time_sync/ptp_packet.c
+    ${CMAKE_SOURCE_DIR}/core/services/time_sync/ptp_timestamp.c
+    ${CMAKE_SOURCE_DIR}/core/services/time_sync/ptp_engine.c
+    ${CMAKE_SOURCE_DIR}/core/services/time_sync/ptp_sim.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/devices/ptp_clock/ptp_clock.c
+)
+target_include_directories(test_ptp_003a PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/include
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
+)
+target_compile_options(test_ptp_003a PRIVATE -UNDEBUG -Wall -Wextra -Werror -pedantic)
+add_test(NAME host_test_ptp_003a COMMAND test_ptp_003a)
+set_tests_properties(host_test_ptp_003a PROPERTIES LABELS "time;ptp;service;host")
+
 add_executable(test_vehicle_signals
     stacks/can/test_vehicle_signals.c
     ${CMAKE_SOURCE_DIR}/core/stacks/vehicle/signals/bh_vehicle_signals.c

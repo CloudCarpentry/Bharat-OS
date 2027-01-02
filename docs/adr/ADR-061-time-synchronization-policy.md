@@ -35,6 +35,16 @@ Directly set the kernel scheduling clock from external sources (rejected because
 
 Consistent local deadlines and separately disciplined system/device time enable audit logs, industrial Ethernet, telecom, distributed sensor fusion and guest timekeeping. Requires authorization, secure reference bootstrap, clock correlation, quality/holdover telemetry, separate clock semantics and measured hardware accuracy. The proposal does not promise a PTP accuracy threshold or certify industrial systems.
 
+## BH-TIME-003A host implementation boundary
+
+The host implementation supplies a bounded PTPv2 end-to-end codec and
+estimator, hardware-backend contract and deterministic virtual network. It
+does not add a clock-control syscall, adjust realtime or hardware clocks,
+provide real NIC timestamp capture or establish an industrial PTP precision
+claim. Unsupported PHC backends must not return successful mock timestamps.
+BMCA, Pdelay, transparent clocks and specialized profiles remain follow-up
+work.
+
 ## References
 
 [Time synchronization architecture](../architecture/services/time-synchronization.md), [timing roadmap](../roadmap/TIME-PRODUCTION-ROADMAP.md), [NTPv4](https://www.rfc-editor.org/rfc/rfc5905), [NTS](https://www.rfc-editor.org/rfc/rfc8915).

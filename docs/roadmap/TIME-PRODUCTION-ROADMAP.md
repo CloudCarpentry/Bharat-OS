@@ -51,7 +51,7 @@ Keep B/C/F coordinated in separate scoped PRs. Do not race a scheduler agent. A 
 | BH-TIME-001B | P0 | RTC backend, validity and checked read/set; time-service lifecycle/clock mapping. No fake RTC and monotonic unaffected |
 | BH-TIME-002A | P1 | UDP/network manager; bounded NTPv4 client, source quality, offset/drift, replay/stale and loss tests |
 | BH-TIME-002B | P1 | 002A + TLS/security/trust provisioning; NTS authenticated client, invalid certificates/bootstrap policy tested |
-| BH-TIME-003A | P1 | BH-NET-013 / BH-RAN-001, real PHC/device driver; hardware timestamps, cross-correlation, PTP profile, holdover and independent reference |
+| BH-TIME-003A | P1 | Host PTPv2 codec/estimator foundation and backend truthfulness; later real PHC/device/hardware integration remains separate | 100k malformed cases, 10k randomized samples, fixed-point arithmetic, ASan/UBSan, NTP regression, unsupported-hardware test, virtual-network evidence |
 | BH-TIME-003B | P2 | PPS/GNSS capture and reference selection, spoof/loss handling and uncertainty |
 | BH-TIME-004 | P1 | Realtime clock and personality conformance after reviewed contracts; time32/time64, clock IDs, getres, relative/absolute waits and clock step behavior |
 | BH-TIME-005 | P2 | Reviewed fast read-only clock page (where supported), authorization/sequence and cross-core validation |
