@@ -10,8 +10,6 @@ set(BHARAT_STORAGE_SOURCES
     partition/partition.c
     volume/volume.c
     fs/adapter.c
-    fs/flash/flash_adapter.c
-    fs/flash/virt_nor.c
     fs/ramfs/ramfs.c
     fs/blob/blob_backend.c
     persistent/health.c
@@ -20,6 +18,12 @@ set(BHARAT_STORAGE_SOURCES
     persistent/config_store.c
     persistent/rollback.c
 )
+if(BH_STORAGE_ENABLE_FLASH)
+    list(APPEND BHARAT_STORAGE_SOURCES fs/flash/flash_adapter.c fs/flash/virt_nor.c)
+    set(BH_STORAGE_ENABLE_FLASH_VALUE 1)
+else()
+    set(BH_STORAGE_ENABLE_FLASH_VALUE 0)
+endif()
 if(BH_STORAGE_ENABLE_FAT32)
     list(APPEND BHARAT_STORAGE_SOURCES fs/fat32/fat32.c)
     set(BH_STORAGE_ENABLE_FAT32_VALUE 1)
@@ -37,11 +41,7 @@ if(BH_STORAGE_ENABLE_SD)
 else()
     set(BH_STORAGE_ENABLE_SD_VALUE 0)
 endif()
-if(BH_STORAGE_ENABLE_FLASH)
-    set(BH_STORAGE_ENABLE_FLASH_VALUE 1)
-else()
-    set(BH_STORAGE_ENABLE_FLASH_VALUE 0)
-endif()
+
 
 add_library(bharat_stacks_storage STATIC ${BHARAT_STORAGE_SOURCES})
 target_compile_definitions(bharat_stacks_storage PUBLIC
