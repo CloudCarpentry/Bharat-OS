@@ -54,9 +54,13 @@ kstatus_t bh_irq_dispatch(uint32_t virq);
 bool bh_irq_is_registered(uint32_t virq);
 kstatus_t bh_irq_synchronize(bh_irq_handle_t handle, uint64_t deadline_ticks);
 
+/* Real-time CPUs get no device interrupts (ADR-063). K_ERR_DENIED if the affinity has no other CPU */
 kstatus_t bh_irq_set_affinity(bh_irq_handle_t handle, bh_irq_affinity_t affinity);
 kstatus_t bh_irq_get_affinity(bh_irq_handle_t handle, bh_irq_affinity_t* out_affinity);
 uint32_t bh_irq_pick_target_cpu(uint32_t virq);
+/* Where to connect the interrupt of a device whose driver runs on near: there, or on the first CPU
+ * that takes device interrupts */
+uint32_t bh_irq_cpu_for_device(uint32_t near);
 
 kstatus_t bh_irq_set_controller(uint32_t virq, const bh_irq_controller_ops_t* ops);
 

@@ -1,6 +1,7 @@
 #include "irq/bh_irq.h"
 #include "hal/hal.h"
 #include "kernel_safety.h"
+#include "sched/cpu_partition.h"
 #include "spinlock.h"
 #include "time/ktime.h"
 #include "device/irq_domain.h"
@@ -354,11 +355,29 @@ kstatus_t bh_irq_synchronize(bh_irq_handle_t handle, uint64_t deadline_ticks) {
     return K_OK;
 }
 
+/* Those of the CPUs that take device interrupts. All of them while the CPUs have no roles yet. */
+static uint64_t device_cpus(uint64_t mask) {
+    if (cpu_partition_get(0U) == NULL) return mask;
+    uint64_t allowed = 0U;
+    for (uint32_t cpu = 0U; cpu < MAX_CPUS && cpu < 64U; ++cpu)
+        if (cpu_partition_should_receive_irq(cpu)) allowed |= 1ULL << cpu;
+    return mask & allowed;
+}
+
+uint32_t bh_irq_cpu_for_device(uint32_t near) {
+    const uint64_t cpus = device_cpus(~0ULL);
+    if (cpus == 0U || (near < 64U && (cpus & (1ULL << near)) != 0U)) return near;
+    return (uint32_t)__builtin_ctzll(cpus);
+}
+
 kstatus_t bh_irq_set_affinity(bh_irq_handle_t handle, bh_irq_affinity_t affinity) {
     uint16_t slot = bh_irq_handle_slot(handle);
     if (slot >= BH_IRQ_MAX_DESCRIPTORS) {
         return K_ERR_INVALID_ARG;
     }
+
+    affinity.mask = device_cpus(affinity.mask);
+    if (affinity.mask == 0U) return K_ERR_DENIED;
 
     bh_irq_desc_t* desc = &g_irq_descriptors[slot];
     spin_lock(&desc->lock);
@@ -407,7 +426,7 @@ uint32_t bh_irq_pick_target_cpu(uint32_t virq) {
     uint32_t target_cpu = 0;
 
     spin_lock(&desc->lock);
-    uint64_t mask = desc->affinity.mask;
+    uint64_t mask = device_cpus(desc->affinity.mask); /* it may be older than the roles of the CPUs */
     if (mask != 0) {
         for (uint32_t i = 0; i < 64; i++) {
             if (mask & (1ULL << i)) {

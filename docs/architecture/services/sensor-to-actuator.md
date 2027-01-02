@@ -232,7 +232,7 @@ The checks are plain C without a kernel (`policy.c`, `hub_core.c`), so host test
 - Real sensors and drives, and times on real hardware.
 - Other architectures and the MPU. An RTOS kernel has 16 endpoints for each CPU, which is just
   enough for these programs.
-- Proven times. The [budgets](#time-budgets) limit what others can take, but interrupts are not limited, and the longest
+- Proven times. The [budgets](#time-budgets) limit what others can take, but interrupts on a [shared CPU](../kernel/scheduler/execution-mode-and-cpu-partition-contract.md#interrupts-of-devices) are not limited, and the longest
   time of each program is not known. If a program is late, the drive goes off, because every limit works towards the safe state.
 - Required budgets in the image of the pack. That product is a change of its own.
 - Several machines or sensors at once.
