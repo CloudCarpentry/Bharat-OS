@@ -1162,6 +1162,18 @@ target_compile_options(test_storage_power_loss PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_storage_power_loss COMMAND test_storage_power_loss)
 set_tests_properties(host_test_storage_power_loss PROPERTIES LABELS "storage;persistent;powerloss")
 
+add_executable(test_flash_virt_nor
+    ${CMAKE_SOURCE_DIR}/quality/tests/host/test_flash_virt_nor.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/fs/flash/flash_adapter.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/fs/flash/virt_nor.c
+)
+target_include_directories(test_flash_virt_nor PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+)
+target_compile_options(test_flash_virt_nor PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_flash_virt_nor COMMAND test_flash_virt_nor)
+set_tests_properties(host_test_flash_virt_nor PROPERTIES LABELS "storage;flash;virt_nor")
+
 add_executable(test_filesystem_service
     test_filesystem_service.c
     ${CMAKE_SOURCE_DIR}/core/services/system/filesystem/main.c
