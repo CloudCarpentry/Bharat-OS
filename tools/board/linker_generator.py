@@ -42,6 +42,9 @@ def generate_linker_script(
     output_path: Path,
     templates_dir: Optional[Path] = None,
     repo_root: Optional[Path] = None,
+    sram_budget_kb: int = 0,
+    heap_kb: int = -1,
+    stack_kb: int = -1,
 ) -> Path:
     """
     Render linker script from manifest and template.
@@ -61,6 +64,15 @@ def generate_linker_script(
     flash_name = flash_reg.name if flash_reg else "FLASH"
     ram_name = ram_reg.name if ram_reg else "SRAM"
 
+    effective_ram_len = ram_reg.length if ram_reg else 0
+    if sram_budget_kb > 0 and ram_reg:
+        budget_bytes = sram_budget_kb * 1024
+        if budget_bytes < effective_ram_len:
+            effective_ram_len = budget_bytes
+
+    effective_heap = (heap_kb * 1024) if heap_kb >= 0 else manifest.runtime.heap
+    effective_stack = (stack_kb * 1024) if stack_kb > 0 else manifest.runtime.kernel_stack
+
     # Context dict
     context = {
         "board": manifest,
@@ -69,7 +81,10 @@ def generate_linker_script(
         "flash_origin": f"0x{flash_reg.origin:08X}" if flash_reg else "0x00000000",
         "flash_length": f"{flash_reg.length // 1024}K" if flash_reg else "0K",
         "ram_origin": f"0x{ram_reg.origin:08X}" if ram_reg else "0x00000000",
-        "ram_length": f"{ram_reg.length // 1024}K" if ram_reg else "0K",
+        "ram_length": f"{effective_ram_len // 1024}K" if ram_reg else "0K",
+        "effective_ram_length_kb": effective_ram_len // 1024,
+        "effective_heap_bytes": effective_heap,
+        "effective_stack_bytes": effective_stack,
         "reserved_regions": manifest.get_reserved_regions(),
     }
 
@@ -125,6 +140,9 @@ def main() -> int:
     parser.add_argument("--board", required=True, help="Board manifest path or name under platform/boards/")
     parser.add_argument("--output", "-o", required=True, help="Output .ld file path")
     parser.add_argument("--templates-dir", help="Directory containing linker templates")
+    parser.add_argument("--sram-budget-kb", type=int, default=0, help="Optional SRAM budget cap in KiB")
+    parser.add_argument("--heap-kb", type=int, default=-1, help="Optional heap size override in KiB")
+    parser.add_argument("--stack-kb", type=int, default=-1, help="Optional kernel stack size override in KiB")
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parent.parent.parent
@@ -132,7 +150,15 @@ def main() -> int:
         manifest = load_board_manifest(args.board, repo_root=repo_root)
         out_path = Path(args.output)
         templates_dir = Path(args.templates_dir) if args.templates_dir else None
-        generated = generate_linker_script(manifest, out_path, templates_dir=templates_dir, repo_root=repo_root)
+        generated = generate_linker_script(
+            manifest,
+            out_path,
+            templates_dir=templates_dir,
+            repo_root=repo_root,
+            sram_budget_kb=args.sram_budget_kb,
+            heap_kb=args.heap_kb,
+            stack_kb=args.stack_kb,
+        )
         print(f"[Linker Generator] Successfully generated linker script: {generated}")
         return 0
     except Exception as exc:

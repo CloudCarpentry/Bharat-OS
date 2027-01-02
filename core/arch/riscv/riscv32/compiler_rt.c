@@ -1,7 +1,18 @@
 #include <stdint.h>
 #include <stddef.h>
 
-extern uint64_t __umoddi3(uint64_t n, uint64_t d);
+__attribute__((weak)) uint64_t __umoddi3(uint64_t n, uint64_t d) {
+    if (d == 0) return 0;
+    uint64_t r = 0;
+    for (int i = 63; i >= 0; i--) {
+        r <<= 1;
+        r |= (n >> i) & 1ULL;
+        if (r >= d) {
+            r -= d;
+        }
+    }
+    return r;
+}
 
 uint64_t __udivdi3(uint64_t n, uint64_t d) {
     if (d == 0) return 0;

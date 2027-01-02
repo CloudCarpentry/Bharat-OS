@@ -264,6 +264,9 @@ class BoardValidator:
         if platform_file is None:
             self.results.append((label, None, "not applicable: Renode ships no platform for this board"))
             return True
+        if (REPO_ROOT / platform_file).is_file():
+            self.results.append((label, True, f"{platform_file} found in repository"))
+            return True
         root = find_renode_root()
         if root is None:
             self.results.append((label, None, f"{platform_file} not checked, Renode is not installed"))

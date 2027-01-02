@@ -1,5 +1,8 @@
 #include "rt/rt_sync.h"
 #include "console/console_core.h"
+#if defined(__riscv)
+#include "hal/hal_timer.h"
+#endif
 
 #ifndef BHARAT_RT_MAX_TIMERS
 #define BHARAT_RT_MAX_TIMERS 8U
@@ -8,8 +11,12 @@
 static bh_rt_task_t g_rt_tasks[BHARAT_RT_MAX_TASKS];
 static uint32_t g_rt_task_count = 0U;
 static int g_rt_current_task = -1;
+static uint32_t g_rt_rr_cursor = 0U;
 static volatile uint32_t g_rt_ticks_ms = 0U;
+static volatile uint64_t g_rt_hw_ticks = 0ULL;
 static bh_rt_timer_t g_rt_timers[BHARAT_RT_MAX_TIMERS];
+static bh_rt_sched_stats_t g_rt_stats;
+static uint64_t g_sched_start_ns = 0ULL;
 
 /* Linker symbols from riscv32_mcu_sram.ld.in (weak fallback for host tests) */
 extern uint8_t __sram_origin[] __attribute__((weak));
@@ -52,22 +59,65 @@ uint32_t bh_rt_now_ms(void) {
     return g_rt_ticks_ms;
 }
 
-void bh_rt_tick_advance(uint32_t delta_ms) {
+uint64_t bh_rt_now_ns(void) {
+#if defined(__riscv)
+    return hal_timer_read_ns();
+#else
+    return (uint64_t)g_rt_ticks_ms * 1000000ULL;
+#endif
+}
+
+void bh_rt_hw_tick_isr(uint32_t delta_ms) {
+    g_rt_ticks_ms += delta_ms;
+    g_rt_hw_ticks += delta_ms;
+}
+
+void bh_rt_test_tick_advance(uint32_t delta_ms) {
+#if !defined(__riscv) || defined(BHARAT_RT_ENABLE_TEST_TICK)
     uint32_t s = bh_rt_irq_save();
     g_rt_ticks_ms += delta_ms;
+    g_rt_hw_ticks += delta_ms;
     bh_rt_irq_restore(s);
+#else
+    (void)delta_ms;
+#endif
+}
+
+static void bh_rt_idle_wait(void) {
+    g_rt_stats.idle_wfi_count++;
+#if defined(__riscv)
+    __asm__ volatile("wfi" ::: "memory");
+#endif
+}
+
+void bh_rt_delay_ms(uint32_t ms) {
+    uint32_t start = bh_rt_now_ms();
+    while ((uint32_t)(bh_rt_now_ms() - start) < ms) {
+        bh_rt_idle_wait();
+    }
 }
 
 void bh_rt_sched_init(void) {
+    uint32_t s = bh_rt_irq_save();
     g_rt_task_count = 0U;
     g_rt_current_task = -1;
+    g_rt_rr_cursor = 0U;
     g_rt_ticks_ms = 0U;
+    g_rt_hw_ticks = 0ULL;
+    g_rt_stats.hw_ticks = 0ULL;
+    g_rt_stats.idle_wfi_count = 0ULL;
+    g_rt_stats.busy_us = 0ULL;
+    g_rt_stats.total_us = 0ULL;
+    g_rt_stats.sched_dispatches = 0U;
+    g_sched_start_ns = bh_rt_now_ns();
     for (uint32_t i = 0; i < BHARAT_RT_MAX_TASKS; i++) {
         g_rt_tasks[i].state = BH_RT_TASK_UNUSED;
     }
     for (uint32_t i = 0; i < BHARAT_RT_MAX_TIMERS; i++) {
         g_rt_timers[i].active = false;
+        g_rt_timers[i].fire_count = 0U;
     }
+    bh_rt_irq_restore(s);
 }
 
 int bh_rt_task_create(const char *name, bh_rt_task_fn_t entry, void *arg,
@@ -86,7 +136,9 @@ int bh_rt_task_create(const char *name, bh_rt_task_fn_t entry, void *arg,
     t->next_run_ms = g_rt_ticks_ms;
     t->run_count = 0U;
     t->missed_deadlines = 0U;
+    t->last_exec_us = 0U;
     t->max_exec_us = 0U;
+    t->total_exec_us = 0ULL;
     t->state = BH_RT_TASK_READY;
     t->watchdog_enabled = (watchdog_ms > 0U);
     t->watchdog_timeout_ms = watchdog_ms;
@@ -101,49 +153,119 @@ void bh_rt_task_heartbeat(int task_id) {
     }
 }
 
-void bh_rt_sched_run_once(void) {
+bh_rt_status_t bh_rt_task_wake(int task_id) {
+    if (task_id < 0 || (uint32_t)task_id >= g_rt_task_count) {
+        return BH_RT_ERR_INVALID;
+    }
+    uint32_t s = bh_rt_irq_save();
+    if (g_rt_tasks[task_id].state == BH_RT_TASK_BLOCKED ||
+        g_rt_tasks[task_id].state == BH_RT_TASK_SUSPENDED) {
+        g_rt_tasks[task_id].state = BH_RT_TASK_READY;
+        g_rt_tasks[task_id].next_run_ms = g_rt_ticks_ms;
+    }
+    bh_rt_irq_restore(s);
+    return BH_RT_OK;
+}
+
+bh_rt_status_t bh_rt_task_block(int task_id) {
+    if (task_id < 0 || (uint32_t)task_id >= g_rt_task_count) {
+        return BH_RT_ERR_INVALID;
+    }
+    uint32_t s = bh_rt_irq_save();
+    if (g_rt_tasks[task_id].state == BH_RT_TASK_READY ||
+        g_rt_tasks[task_id].state == BH_RT_TASK_RUNNING) {
+        g_rt_tasks[task_id].state = BH_RT_TASK_BLOCKED;
+    }
+    bh_rt_irq_restore(s);
+    return BH_RT_OK;
+}
+
+bool bh_rt_sched_run_once(void) {
     bh_rt_timers_poll();
     uint32_t now = g_rt_ticks_ms;
     int best = -1;
     uint8_t best_prio = 255U;
 
-    for (uint32_t i = 0; i < g_rt_task_count; i++) {
-        bh_rt_task_t *t = &g_rt_tasks[i];
-        if (t->state == BH_RT_TASK_READY && (int32_t)(now - t->next_run_ms) >= 0) {
-            if (t->priority < best_prio) {
-                best_prio = t->priority;
-                best = (int)i;
+    if (g_rt_task_count > 0U) {
+        for (uint32_t offset = 0U; offset < g_rt_task_count; offset++) {
+            uint32_t i = (g_rt_rr_cursor + offset) % g_rt_task_count;
+            bh_rt_task_t *t = &g_rt_tasks[i];
+            if (t->state == BH_RT_TASK_READY && (int32_t)(now - t->next_run_ms) >= 0) {
+                if (best < 0 || t->priority < best_prio) {
+                    best_prio = t->priority;
+                    best = (int)i;
+                }
             }
-        }
-        if (t->watchdog_enabled && (now - t->last_heartbeat_ms) > t->watchdog_timeout_ms) {
-            t->missed_deadlines++;
+            if (t->watchdog_enabled && t->state != BH_RT_TASK_COMPLETED &&
+                (uint32_t)(now - t->last_heartbeat_ms) > t->watchdog_timeout_ms) {
+                t->missed_deadlines++;
+                t->last_heartbeat_ms = now;
+            }
         }
     }
 
     if (best >= 0) {
         bh_rt_task_t *t = &g_rt_tasks[best];
         g_rt_current_task = best;
+        g_rt_rr_cursor = ((uint32_t)best + 1U) % g_rt_task_count;
         t->state = BH_RT_TASK_RUNNING;
+
+        uint64_t t0_ns = bh_rt_now_ns();
         t->entry(t->arg);
+        uint64_t t1_ns = bh_rt_now_ns();
+
+        uint32_t exec_us = (t1_ns >= t0_ns) ? (uint32_t)((t1_ns - t0_ns) / 1000ULL) : 0U;
+        t->last_exec_us = exec_us;
+        t->total_exec_us += exec_us;
+        if (exec_us > t->max_exec_us) {
+            t->max_exec_us = exec_us;
+        }
+        g_rt_stats.busy_us += exec_us;
+        g_rt_stats.sched_dispatches++;
+
         t->run_count++;
-        t->last_heartbeat_ms = g_rt_ticks_ms;
-        if (t->period_ms > 0U) {
-            t->next_run_ms += t->period_ms;
-            if ((int32_t)(g_rt_ticks_ms - t->next_run_ms) > 0) {
-                t->missed_deadlines++;
-                t->next_run_ms = g_rt_ticks_ms + t->period_ms;
+        uint32_t after_ms = g_rt_ticks_ms;
+        t->last_heartbeat_ms = after_ms;
+
+        if (t->state == BH_RT_TASK_RUNNING) {
+            if (t->period_ms > 0U) {
+                t->next_run_ms += t->period_ms;
+                if ((int32_t)(after_ms - t->next_run_ms) > 0) {
+                    t->missed_deadlines++;
+                    t->next_run_ms = after_ms + t->period_ms;
+                }
+                t->state = BH_RT_TASK_READY;
+            } else {
+                t->state = BH_RT_TASK_COMPLETED;
             }
         }
-        t->state = BH_RT_TASK_READY;
         g_rt_current_task = -1;
+        return true;
+    }
+    return false;
+}
+
+void bh_rt_sched_run_for_ms(uint32_t duration_ms) {
+    uint32_t start = bh_rt_now_ms();
+    while ((uint32_t)(bh_rt_now_ms() - start) < duration_ms) {
+        if (!bh_rt_sched_run_once()) {
+            bh_rt_idle_wait();
+        }
     }
 }
 
-void bh_rt_sched_run_iterations(uint32_t iterations) {
-    for (uint32_t i = 0; i < iterations; i++) {
-        bh_rt_sched_run_once();
-        bh_rt_tick_advance(1U);
-    }
+void bh_rt_sched_get_stats(bh_rt_sched_stats_t *out) {
+    if (!out) return;
+    uint32_t s = bh_rt_irq_save();
+    g_rt_stats.hw_ticks = g_rt_hw_ticks;
+    uint64_t now_ns = bh_rt_now_ns();
+    g_rt_stats.total_us = (now_ns >= g_sched_start_ns) ? ((now_ns - g_sched_start_ns) / 1000ULL) : 0ULL;
+    out->hw_ticks = g_rt_stats.hw_ticks;
+    out->idle_wfi_count = g_rt_stats.idle_wfi_count;
+    out->busy_us = g_rt_stats.busy_us;
+    out->total_us = g_rt_stats.total_us;
+    out->sched_dispatches = g_rt_stats.sched_dispatches;
+    bh_rt_irq_restore(s);
 }
 
 const bh_rt_task_t *bh_rt_task_info(int task_id) {
@@ -188,6 +310,10 @@ bh_rt_status_t bh_rt_mutex_unlock(bh_rt_mutex_t *m) {
     if (m->locked == 0U) {
         bh_rt_irq_restore(s);
         return BH_RT_ERR_INVALID;
+    }
+    if (m->owner_task != (uint32_t)g_rt_current_task) {
+        bh_rt_irq_restore(s);
+        return BH_RT_ERR_PERM;
     }
     m->locked = 0U;
     m->owner_task = 0xFFFFFFFFU;
@@ -303,37 +429,81 @@ bh_rt_status_t bh_rt_mqueue_recv(bh_rt_mqueue_t *q, void *out_item) {
 
 int bh_rt_timer_start(uint32_t period_ms, bool periodic, bh_rt_timer_cb_t cb, void *arg) {
     if (!cb || period_ms == 0U) return BH_RT_ERR_INVALID;
+    uint32_t s = bh_rt_irq_save();
     for (uint32_t i = 0; i < BHARAT_RT_MAX_TIMERS; i++) {
         if (!g_rt_timers[i].active) {
             g_rt_timers[i].active = true;
             g_rt_timers[i].periodic = periodic;
             g_rt_timers[i].period_ms = period_ms;
             g_rt_timers[i].next_expiry_ms = g_rt_ticks_ms + period_ms;
+            g_rt_timers[i].fire_count = 0U;
             g_rt_timers[i].cb = cb;
             g_rt_timers[i].arg = arg;
+            bh_rt_irq_restore(s);
             return (int)i;
         }
     }
+    bh_rt_irq_restore(s);
     return BH_RT_ERR_NOMEM;
 }
 
 void bh_rt_timer_stop(int timer_id) {
     if (timer_id >= 0 && (uint32_t)timer_id < BHARAT_RT_MAX_TIMERS) {
+        uint32_t s = bh_rt_irq_save();
         g_rt_timers[timer_id].active = false;
+        bh_rt_irq_restore(s);
     }
+}
+
+bh_rt_status_t bh_rt_timer_restart(int timer_id, uint32_t period_ms) {
+    if (timer_id < 0 || (uint32_t)timer_id >= BHARAT_RT_MAX_TIMERS || period_ms == 0U) {
+        return BH_RT_ERR_INVALID;
+    }
+    uint32_t s = bh_rt_irq_save();
+    bh_rt_timer_t *tm = &g_rt_timers[timer_id];
+    if (!tm->cb) {
+        bh_rt_irq_restore(s);
+        return BH_RT_ERR_INVALID;
+    }
+    /* Policy: restart schedules next expiry at now + period_ms (no catch-up burst) */
+    tm->period_ms = period_ms;
+    tm->next_expiry_ms = g_rt_ticks_ms + period_ms;
+    tm->active = true;
+    bh_rt_irq_restore(s);
+    return BH_RT_OK;
+}
+
+const bh_rt_timer_t *bh_rt_timer_info(int timer_id) {
+    if (timer_id < 0 || (uint32_t)timer_id >= BHARAT_RT_MAX_TIMERS) {
+        return NULL;
+    }
+    return &g_rt_timers[timer_id];
 }
 
 void bh_rt_timers_poll(void) {
     uint32_t now = g_rt_ticks_ms;
     for (uint32_t i = 0; i < BHARAT_RT_MAX_TIMERS; i++) {
+        bh_rt_timer_cb_t cb = NULL;
+        void *arg = NULL;
+        uint32_t s = bh_rt_irq_save();
         bh_rt_timer_t *tm = &g_rt_timers[i];
         if (tm->active && (int32_t)(now - tm->next_expiry_ms) >= 0) {
-            tm->cb(tm->arg);
+            cb = tm->cb;
+            arg = tm->arg;
+            tm->fire_count++;
             if (tm->periodic) {
                 tm->next_expiry_ms += tm->period_ms;
+                /* Missed-release policy: no catch-up storm after long IRQ mask */
+                if ((int32_t)(now - tm->next_expiry_ms) >= 0) {
+                    tm->next_expiry_ms = now + tm->period_ms;
+                }
             } else {
                 tm->active = false;
             }
+        }
+        bh_rt_irq_restore(s);
+        if (cb) {
+            cb(arg);
         }
     }
 }
@@ -401,7 +571,8 @@ void bh_rt_print_memory_report(void) {
     console_write_raw("\n", 1U);
 }
 
-__attribute__((weak)) void bh_aries_app_main(void) {
+__attribute__((weak)) int bh_aries_app_main(void) {
     console_write_raw("[ARIES-RT] Default idle Native RT payload running.\n", 51U);
-    bh_rt_sched_run_iterations(10000U);
+    bh_rt_sched_run_for_ms(500U);
+    return 0;
 }

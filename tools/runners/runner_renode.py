@@ -248,12 +248,16 @@ def build_resc_script(
         uart_peripheral = primary_uart
 
     desc_arg = platform_desc if platform_desc.startswith("@") else f"@{platform_desc}"
+    is_thejas = ("aries_v3" in machine) or ("thejas32" in machine)
     lines = [
         ":name: Bharat-OS Renode Automated Run",
         "using sysbus",
         "mach create",
-        f"machine LoadPlatformDescription {desc_arg}",
     ]
+    if is_thejas:
+        thejas_cs = str((repo_root / "delivery" / "targets" / "renode" / "Thejas32Peripherals.cs").resolve()).replace("\\", "/")
+        lines.append(f"include @{thejas_cs}")
+    lines.append(f"machine LoadPlatformDescription {desc_arg}")
 
     is_mcu = ("stm32" in machine) or ("aries_v3" in machine) or ("thejas32" in machine)
 
@@ -273,10 +277,10 @@ def build_resc_script(
         lines.append("cpu SetRegister 0 0x40000000")
 
     # Create headless TCP server socket terminal and connect to target UART
+    # (start is sent via stdin after client_sock connects so no early UART output is dropped)
     lines.extend([
         f'emulation CreateServerSocketTerminal {port} "guest_uart_term"',
         f'connector Connect {uart_peripheral} guest_uart_term',
-        "start",
     ])
 
     content = "\n".join(lines) + "\n"
@@ -360,11 +364,14 @@ def run_renode(
         "KERNEL PANIC",
         "EXCEPTION",
         "BOOT_FAIL:",
+        "SCENARIO_COMPLETE: FAIL",
         "ASSERTION FAILED",
         "gpioPortC: Attempted Byte write isn't supported",
     ]
 
-    # Add ECU markers if testing ECU workload
+    # Add ARIES v3 / ECU markers
+    if "aries_v3" in target_name.lower():
+        required_markers.append("SCENARIO_COMPLETE: PASS")
     if "ecu" in target_name.lower():
         required_markers.extend([
             "[ECU_FAN] INIT: Cooling fan controller online",
@@ -471,6 +478,9 @@ def run_renode(
         if connected and client_sock:
             t_sock = threading.Thread(target=socket_reader, args=(client_sock,), daemon=True)
             t_sock.start()
+            if proc.stdin:
+                proc.stdin.write("start\n")
+                proc.stdin.flush()
         elif proc.poll() is not None:
             failure_observed = True
             failure_reason = f"Renode process exited early with code {proc.returncode} before terminal connected."

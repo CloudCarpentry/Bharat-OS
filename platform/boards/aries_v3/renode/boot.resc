@@ -2,6 +2,7 @@
 $bin?=@build/aries-v3-test/kernel/kernel.elf
 
 mach create "aries_v3"
+include @delivery/targets/renode/Thejas32Peripherals.cs
 machine LoadPlatformDescription @delivery/targets/renode/aries_v3.repl
 
 showAnalyzer sysbus.uart0

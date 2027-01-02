@@ -5,6 +5,7 @@
 
 static uint8_t g_page = 0U;
 static bool g_dirty = true;
+static uint32_t g_flushes = 0U;
 
 static void task_ui_input(void *arg) {
     (void)arg;
@@ -21,16 +22,26 @@ static void task_ui_render(void *arg) {
     thejas32_display_fill_rect(rect.x, rect.y, rect.w, rect.h, 0x001FU);
     thejas32_display_draw_text(8U, 8U, "ARIES v3 RT", 0xFFFFU, 0x001FU);
     thejas32_display_flush_dirty(&rect);
+    g_flushes++;
     g_dirty = false;
 }
 
-void bh_aries_app_main(void) {
+int bh_aries_app_main(void) {
     aries_log("[APP-006] Embedded Display Dashboard (320B Scanline Buffer)\n");
     thejas32_gpio_set_dir(ARIES_V3_BTN_USER_PIN, false);
     thejas32_display_init();
-    (void)bh_rt_task_create("ui_btn", task_ui_input, NULL, 1U, 50U, 500U);
-    (void)bh_rt_task_create("ui_draw", task_ui_render, NULL, 2U, 100U, 500U);
+    if (bh_rt_task_create("ui_btn", task_ui_input, NULL, 1U, 50U, 500U) < 0 ||
+        bh_rt_task_create("ui_draw", task_ui_render, NULL, 2U, 100U, 500U) < 0) {
+        return -1;
+    }
 
-    bh_rt_sched_run_iterations(1000U);
-    aries_log("[APP-006] Display dashboard complete: PASS\n");
+    bh_rt_sched_run_for_ms(500U);
+    if (g_flushes == 0U) {
+        aries_log("[APP-006] FAIL: display flush did not execute\n");
+        return -1;
+    }
+    aries_log("[APP-006] Display dashboard verified (flushes=");
+    aries_log_u32(g_flushes);
+    aries_log("): PASS\n");
+    return 0;
 }

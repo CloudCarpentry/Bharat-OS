@@ -69,20 +69,20 @@ mmio:
     description: "THEJAS32 Timer0/1/2 block"
   - name: gpio0
     origin: 0x10080000
-    length: 0x40000
-    description: "THEJAS32 GPIO0 (Pins 0..15, address-masked data window)"
+    length: 0x41000
+    description: "THEJAS32 GPIO0 (Pins 0..15, address-masked data window + DIR at +0x40000)"
   - name: gpio1
     origin: 0x10180000
-    length: 0x40000
-    description: "THEJAS32 GPIO1 (Pins 16..31, address-masked data window)"
+    length: 0x41000
+    description: "THEJAS32 GPIO1 (Pins 16..31, address-masked data window + DIR at +0x40000)"
   - name: pwm
     origin: 0x10400000
     length: 0x1000
     description: "THEJAS32 8-channel PWM Controller"
   - name: plic
     origin: 0x20010000
-    length: 0x10000
-    description: "THEJAS32 Platform-Level Interrupt Controller"
+    length: 0x202000
+    description: "THEJAS32 Platform-Level Interrupt Controller (priority/enable/context0 claim)"
 
 runtime:
   kernel_stack: 4K

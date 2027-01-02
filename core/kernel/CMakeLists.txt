@@ -281,8 +281,20 @@ elseif(ARCH MATCHES "arm.*32")
 elseif(ARCH MATCHES "riscv.*32")
     if(BHARAT_TARGET_BOARD STREQUAL "aries_v3")
         set(_gen_ld "${CMAKE_BINARY_DIR}/generated/aries_v3.ld")
+        set(_aries_sram_kb "0")
+        set(_aries_heap_kb "-1")
+        set(_aries_stack_kb "-1")
+        if(DEFINED BHARAT_ARIES_SRAM_BUDGET_KB)
+            set(_aries_sram_kb "${BHARAT_ARIES_SRAM_BUDGET_KB}")
+        endif()
+        if(DEFINED BHARAT_ARIES_HEAP_KB)
+            set(_aries_heap_kb "${BHARAT_ARIES_HEAP_KB}")
+        endif()
+        if(DEFINED BHARAT_ARIES_STACK_KB)
+            set(_aries_stack_kb "${BHARAT_ARIES_STACK_KB}")
+        endif()
         execute_process(
-            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/board/linker_generator.py --board aries_v3 -o ${_gen_ld}
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/board/linker_generator.py --board aries_v3 --sram-budget-kb ${_aries_sram_kb} --heap-kb ${_aries_heap_kb} --stack-kb ${_aries_stack_kb} -o ${_gen_ld}
             RESULT_VARIABLE _ld_rc
         )
         if(NOT _ld_rc EQUAL 0)
@@ -734,7 +746,12 @@ add_custom_target(check_context_frame_abi
 set_source_files_properties(${KERNEL_SRCS} PROPERTIES OBJECT_DEPENDS "${ASM_OFFSETS_H}")
 
 # ── Kernel ELF ──────────────────────────────────────────────────────────────
-set(BHARAT_ARIES_APP "APP_001" CACHE STRING "Selected ARIES v3.0 application (APP_001..APP_008)")
+set(BHARAT_ARIES_APP "APP_001" CACHE STRING "Selected ARIES v3.0 application (APP_001..APP_009)")
+option(BHARAT_ARIES_ENABLE_GPIO "Enable THEJAS32 GPIO driver" ON)
+option(BHARAT_ARIES_ENABLE_SPI "Enable THEJAS32 SPI/SPIFlash driver" ON)
+option(BHARAT_ARIES_ENABLE_I2C "Enable THEJAS32 I2C driver" ON)
+option(BHARAT_ARIES_ENABLE_PWM "Enable THEJAS32 PWM driver" ON)
+option(BHARAT_ARIES_ENABLE_DISPLAY "Enable THEJAS32 Display driver" ON)
 if(BHARAT_COMPACT_RT_PROFILE AND BHARAT_TARGET_BOARD STREQUAL "aries_v3")
     set(_aries_app_map_APP_001 "${CMAKE_SOURCE_DIR}/experience/apps/aries_v3/app01_bringup.c")
     set(_aries_app_map_APP_002 "${CMAKE_SOURCE_DIR}/experience/apps/aries_v3/app02_sensor_monitor.c")
@@ -744,8 +761,32 @@ if(BHARAT_COMPACT_RT_PROFILE AND BHARAT_TARGET_BOARD STREQUAL "aries_v3")
     set(_aries_app_map_APP_006 "${CMAKE_SOURCE_DIR}/experience/apps/aries_v3/app06_display_dashboard.c")
     set(_aries_app_map_APP_007 "${CMAKE_SOURCE_DIR}/experience/apps/aries_v3/app07_data_logger.c")
     set(_aries_app_map_APP_008 "${CMAKE_SOURCE_DIR}/experience/apps/aries_v3/app08_iot_endpoint.c")
+    set(_aries_app_map_APP_009 "${CMAKE_SOURCE_DIR}/experience/apps/aries_v3/app09_rt_bench.c")
     if(NOT DEFINED _aries_app_map_${BHARAT_ARIES_APP})
         message(FATAL_ERROR "Unknown BHARAT_ARIES_APP=${BHARAT_ARIES_APP}")
+    endif()
+    set(_aries_driver_srcs
+        ${CMAKE_SOURCE_DIR}/core/drivers/thejas32/thejas32_uart.c
+        ${CMAKE_SOURCE_DIR}/core/drivers/thejas32/thejas32_timer.c
+        ${CMAKE_SOURCE_DIR}/core/drivers/thejas32/thejas32_hal_glue.c
+    )
+    if(BHARAT_ARIES_ENABLE_GPIO)
+        list(APPEND _aries_driver_srcs ${CMAKE_SOURCE_DIR}/core/drivers/thejas32/thejas32_gpio.c)
+    endif()
+    if(BHARAT_ARIES_ENABLE_SPI)
+        list(APPEND _aries_driver_srcs
+            ${CMAKE_SOURCE_DIR}/core/drivers/thejas32/thejas32_spi.c
+            ${CMAKE_SOURCE_DIR}/core/drivers/thejas32/thejas32_spiflash.c
+        )
+    endif()
+    if(BHARAT_ARIES_ENABLE_I2C)
+        list(APPEND _aries_driver_srcs ${CMAKE_SOURCE_DIR}/core/drivers/thejas32/thejas32_i2c.c)
+    endif()
+    if(BHARAT_ARIES_ENABLE_PWM)
+        list(APPEND _aries_driver_srcs ${CMAKE_SOURCE_DIR}/core/drivers/thejas32/thejas32_pwm.c)
+    endif()
+    if(BHARAT_ARIES_ENABLE_DISPLAY)
+        list(APPEND _aries_driver_srcs ${CMAKE_SOURCE_DIR}/core/drivers/thejas32/thejas32_display.c)
     endif()
     add_executable(kernel.elf
         ${BOOT_SRC}
@@ -754,15 +795,7 @@ if(BHARAT_COMPACT_RT_PROFILE AND BHARAT_TARGET_BOARD STREQUAL "aries_v3")
         ${BHARAT_ARCH_ROOT}/riscv/riscv32/compiler_rt.c
         src/rt_boot.c
         src/rt_sync.c
-        ${CMAKE_SOURCE_DIR}/core/drivers/thejas32/thejas32_uart.c
-        ${CMAKE_SOURCE_DIR}/core/drivers/thejas32/thejas32_gpio.c
-        ${CMAKE_SOURCE_DIR}/core/drivers/thejas32/thejas32_timer.c
-        ${CMAKE_SOURCE_DIR}/core/drivers/thejas32/thejas32_spi.c
-        ${CMAKE_SOURCE_DIR}/core/drivers/thejas32/thejas32_i2c.c
-        ${CMAKE_SOURCE_DIR}/core/drivers/thejas32/thejas32_pwm.c
-        ${CMAKE_SOURCE_DIR}/core/drivers/thejas32/thejas32_spiflash.c
-        ${CMAKE_SOURCE_DIR}/core/drivers/thejas32/thejas32_display.c
-        ${CMAKE_SOURCE_DIR}/core/drivers/thejas32/thejas32_hal_glue.c
+        ${_aries_driver_srcs}
         ${_aries_app_map_${BHARAT_ARIES_APP}}
     )
     target_include_directories(kernel.elf PRIVATE
