@@ -2118,9 +2118,35 @@ if(BHARAT_BUILD_HOST_TESTS)
     add_test(NAME host_test_drm_mode_validation COMMAND test_drm_mode_validation)
 
     # NVMe Core Host Tests
-    add_executable(test_nvme_init_mock drivers/test_nvme_init_mock.c ${CMAKE_SOURCE_DIR}/core/drivers/storage/nvme/nvme_core.c ${CMAKE_SOURCE_DIR}/core/drivers/storage/nvme/nvme_admin.c ${CMAKE_SOURCE_DIR}/core/drivers/storage/nvme/nvme_queue.c)
+    add_executable(test_nvme_init_mock drivers/test_nvme_init_mock.c ${CMAKE_SOURCE_DIR}/core/drivers/storage/nvme/nvme_core.c ${CMAKE_SOURCE_DIR}/core/drivers/storage/nvme/nvme_admin.c)
     target_include_directories(test_nvme_init_mock PRIVATE ${CMAKE_SOURCE_DIR}/core/drivers/storage/nvme)
     add_test(NAME host_test_nvme_init_mock COMMAND test_nvme_init_mock)
+
+    # BH-STORAGE-P0-006A portable NVMe codec/queue/namespace/block engine tests
+    set(BHARAT_NVME_ENGINE_SOURCES
+        ${CMAKE_SOURCE_DIR}/core/drivers/storage/nvme/nvme_protocol.c
+        ${CMAKE_SOURCE_DIR}/core/drivers/storage/nvme/nvme_namespace.c
+        ${CMAKE_SOURCE_DIR}/core/drivers/storage/nvme/nvme_queue.c
+        ${CMAKE_SOURCE_DIR}/core/drivers/storage/nvme/nvme_block.c
+        ${CMAKE_SOURCE_DIR}/core/drivers/storage/nvme/nvme_sim.c)
+    set(BHARAT_NVME_STRICT_FLAGS
+        -Wall -Wextra -Werror -Wpedantic -Wconversion -Wshadow
+        -Wstrict-prototypes -Wmissing-prototypes -Wpointer-arith
+        -Wcast-align -Wwrite-strings)
+    foreach(nvme_test test_nvme_protocol test_nvme_queue test_nvme_stress)
+        add_executable(host_${nvme_test} drivers/${nvme_test}.c ${BHARAT_NVME_ENGINE_SOURCES})
+        target_include_directories(host_${nvme_test} PRIVATE
+            ${CMAKE_SOURCE_DIR}/core/drivers/storage/nvme
+            ${CMAKE_SOURCE_DIR}/interface/include)
+        target_compile_options(host_${nvme_test} PRIVATE ${BHARAT_NVME_STRICT_FLAGS})
+        add_test(NAME host_${nvme_test} COMMAND host_${nvme_test})
+        set_tests_properties(host_${nvme_test} PROPERTIES LABELS "storage;nvme")
+    endforeach()
+    add_executable(bench_nvme_engine drivers/bench_nvme_engine.c ${BHARAT_NVME_ENGINE_SOURCES})
+    target_include_directories(bench_nvme_engine PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/drivers/storage/nvme
+        ${CMAKE_SOURCE_DIR}/interface/include)
+    target_compile_options(bench_nvme_engine PRIVATE ${BHARAT_NVME_STRICT_FLAGS})
 
     # I2C HID Host Tests
     add_executable(test_i2c_hid_probe drivers/test_i2c_hid_probe.c ${CMAKE_SOURCE_DIR}/core/drivers/input/i2c_hid/i2c_hid.c ${CMAKE_SOURCE_DIR}/core/drivers/bus/i2c/i2c_core.c ${CMAKE_SOURCE_DIR}/core/drivers/bus/i2c/i2c_registry.c)
