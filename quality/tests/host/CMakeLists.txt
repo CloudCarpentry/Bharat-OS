@@ -992,6 +992,33 @@ target_compile_options(test_storage_partition PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_storage_partition COMMAND test_storage_partition)
 set_tests_properties(host_test_storage_partition PROPERTIES LABELS "storage;partition;volume")
 
+# BH-FS-P0-004A read-only FAT32 engine host tests and reference fixtures.
+set(BH_FAT32_REF_DIR ${CMAKE_CURRENT_BINARY_DIR}/fat32_reference)
+add_custom_target(fat32_reference_fixtures
+    COMMAND ${CMAKE_COMMAND} -E rm -rf ${BH_FAT32_REF_DIR}
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/quality/tests/host/fat32_image_gen.py
+            ${BH_FAT32_REF_DIR}
+    BYPRODUCTS
+        ${BH_FAT32_REF_DIR}/fat32.img
+        ${BH_FAT32_REF_DIR}/mbr_fat32.img
+        ${BH_FAT32_REF_DIR}/gpt_fat32.img
+    COMMENT "Generating independent FAT32 reference images"
+)
+add_executable(test_fat32
+    ${CMAKE_SOURCE_DIR}/quality/tests/host/test_fat32.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/fs/fat32/fat32.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/volume/volume.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/partition/partition.c
+)
+target_include_directories(test_fat32 PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+)
+target_compile_options(test_fat32 PRIVATE -UNDEBUG -Wall -Wextra)
+add_dependencies(test_fat32 fat32_reference_fixtures)
+add_test(NAME host_test_fat32 COMMAND test_fat32 ${BH_FAT32_REF_DIR})
+set_tests_properties(host_test_fat32 PROPERTIES LABELS "storage;fat32;filesystem")
+
 add_executable(test_storage_power_loss
     test_storage_power_loss.c
     ${CMAKE_SOURCE_DIR}/core/stacks/storage/cache/cache.c

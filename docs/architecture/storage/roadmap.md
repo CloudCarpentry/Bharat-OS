@@ -52,6 +52,7 @@ Exit criteria:
 - [x] capability-aware open/read/write/close path in service FD manager.
 - [x] generic block API and cache sync/flush scaffolding.
 - [x] native MBR/GPT partition discovery and bounded block volumes (BH-STORAGE-P0-003A), host-verified.
+- [x] native read-only FAT32 engine over bounded volumes (BH-FS-P0-004A), host-verified; isolated mechanism layer only (no mount or service activation).
 - [x] fs client forwarding layer exists.
 
 ### Remaining
@@ -69,6 +70,7 @@ Exit criteria:
 ## Phase 2 — Persistent filesystem maturity (Planned; gated)
 
 - [ ] keep RAMFS for early boot/tests, add persistent adapter track (FAT/littlefs/ext-like baseline by profile).
+  - Read-only FAT32 mechanism layer is host-verified (BH-FS-P0-004A); service-owned mount and persistent adapter activation remain gated and unimplemented.
 - [ ] add mount capability negotiation against backend feature descriptors.
 - [ ] strengthen crash-consistency behavior (write ordering + sync semantics by policy).
 

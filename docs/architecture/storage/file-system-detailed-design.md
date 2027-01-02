@@ -51,8 +51,13 @@ It is not a normative boundary spec. Normative rules live in `vfs-and-filesystem
   - backend/cache/queue-depth policy shaping.
 - `fs/adapter.c`
   - adapter registry and lookup.
+- `partition/partition.c`, `volume/volume.c`
+  - MBR/GPT partition discovery and bounded block volumes (host-verified).
 - `fs/ramfs/ramfs.c`
   - strongest concrete backend path currently in-tree.
+- `fs/fat32/fat32.c`
+  - read-only FAT32 engine over bounded volumes (BH-FS-P0-004A), host-verified;
+    no write path, no mount integration, not wired into the filesystem service.
 - `fs/blob/blob_backend.c`
   - compatibility placeholder (not production blob backend).
 
