@@ -5,7 +5,7 @@ ledGreen: Miscellaneous.LED @ gpio1 6
 ledBlue: Miscellaneous.LED @ gpio1 7
 ledRed: Miscellaneous.LED @ gpio1 8
 
-gpio1: GPIOPort.SiFiveGPIO @ sysbus 0x10180000
+gpio1: GPIOPort.SiFive_GPIO @ sysbus 0x10180000
     6 -> ledGreen@0
     7 -> ledBlue@0
     8 -> ledRed@0

@@ -247,11 +247,12 @@ def build_resc_script(
     else:
         uart_peripheral = primary_uart
 
+    desc_arg = platform_desc if platform_desc.startswith("@") else f"@{platform_desc}"
     lines = [
         ":name: Bharat-OS Renode Automated Run",
         "using sysbus",
         "mach create",
-        f"machine LoadPlatformDescription @{platform_desc}",
+        f"machine LoadPlatformDescription {desc_arg}",
     ]
 
     is_mcu = ("stm32" in machine) or ("aries_v3" in machine) or ("thejas32" in machine)
