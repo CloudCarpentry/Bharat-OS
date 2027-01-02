@@ -132,6 +132,49 @@ bh_fat32_status_t bh_fat32_closedir(bh_fat32_t *fs, bh_fat32_dir_t *dir) {
     return BH_FAT32_ERR_DISABLED;
 }
 
+bh_fat32_status_t bh_fat32_create(bh_fat32_t *fs, const char *path,
+                                  bh_fat32_file_t **out_file) {
+    (void)fs; (void)path; (void)out_file;
+    return BH_FAT32_ERR_DISABLED;
+}
+bh_fat32_status_t bh_fat32_create_file(bh_fat32_t *fs, const char *path,
+                                       bh_fat32_file_t **out_file) {
+    (void)fs; (void)path; (void)out_file;
+    return BH_FAT32_ERR_DISABLED;
+}
+bh_fat32_status_t bh_fat32_write(bh_fat32_t *fs, bh_fat32_file_t *file,
+                                 const void *buf, size_t len,
+                                 size_t *out_written) {
+    (void)fs; (void)file; (void)buf; (void)len; (void)out_written;
+    return BH_FAT32_ERR_DISABLED;
+}
+bh_fat32_status_t bh_fat32_write_at(bh_fat32_t *fs, bh_fat32_file_t *file,
+                                    uint64_t offset, const void *buf, size_t len,
+                                    size_t *out_written) {
+    (void)fs; (void)file; (void)offset; (void)buf; (void)len; (void)out_written;
+    return BH_FAT32_ERR_DISABLED;
+}
+bh_fat32_status_t bh_fat32_sync(bh_fat32_t *fs, bh_fat32_file_t *file) {
+    (void)fs; (void)file;
+    return BH_FAT32_ERR_DISABLED;
+}
+bh_fat32_status_t bh_fat32_flush(bh_fat32_t *fs, bh_fat32_file_t *file) {
+    (void)fs; (void)file;
+    return BH_FAT32_ERR_DISABLED;
+}
+bh_fat32_status_t bh_fat32_fsync(bh_fat32_t *fs, bh_fat32_file_t *file) {
+    (void)fs; (void)file;
+    return BH_FAT32_ERR_DISABLED;
+}
+bh_fat32_status_t bh_fat32_flush_volume(bh_fat32_t *fs) {
+    (void)fs;
+    return BH_FAT32_ERR_DISABLED;
+}
+bool bh_fat32_is_degraded(const bh_fat32_t *fs) {
+    (void)fs;
+    return true;
+}
+
 #else /* BH_STORAGE_ENABLE_FAT32 */
 
 #define BH_FAT32_EOC_MIN 0x0FFFFFF8U
@@ -650,6 +693,10 @@ static bh_fat32_status_t dir_next_entry(bh_fat32_t *fs,
         }
         const uint8_t *e = sec + ((size_t)dir->entry_in_sector * 32U);
 
+        dir->last_sector_in_cluster = dir->sector_in_cluster;
+        dir->last_entry_in_sector = dir->entry_in_sector;
+        dir->last_cluster = dir->cluster;
+
         if (e[0] == 0x00U) {
             dir->done = true;
             return BH_FAT32_END_OF_DIR;
@@ -871,6 +918,113 @@ static bh_fat32_status_t resolve_path(bh_fat32_t *fs,
             dir_cluster = entry.first_cluster;
         } else {
             *out = entry;
+        }
+        index++;
+        if (i < (size_t)BH_FAT32_MAX_PATH_BYTES && path[i] == '/') {
+            i++;
+        }
+    }
+    return BH_FAT32_OK;
+}
+
+/* Simple version: find entry using existing lookup_in_dir, then scan again
+   to find sector/offset by matching first_cluster. */
+static bh_fat32_status_t lookup_in_dir_loc(bh_fat32_t *fs,
+                                          uint32_t dir_cluster,
+                                          const char *name,
+                                          size_t name_len,
+                                          bh_fat32_entry_t *out,
+                                          uint32_t *out_sector,
+                                          uint32_t *out_offset) {
+    bh_fat32_dir_t scan;
+    memset(&scan, 0, sizeof(scan));
+    bh_fat32_status_t st = dir_begin(fs, &scan, dir_cluster);
+    if (st != BH_FAT32_OK) {
+        return st;
+    }
+    for (;;) {
+        bh_fat32_entry_t e;
+        st = dir_next_entry(fs, &scan, &e);
+        if (st == BH_FAT32_END_OF_DIR) {
+            return BH_FAT32_ERR_NOT_FOUND;
+        }
+        if (st != BH_FAT32_OK) {
+            return st;
+        }
+        if (name_match_ci(e.name, name, name_len)) {
+            *out = e;
+            if (out_sector) {
+                uint64_t base_lba = 0ULL;
+                st = cluster_to_lba(fs, scan.last_cluster, &base_lba);
+                if (st != BH_FAT32_OK) {
+                    return st;
+                }
+                *out_sector = (uint32_t)base_lba + scan.last_sector_in_cluster;
+            }
+            if (out_offset) {
+                *out_offset = scan.last_entry_in_sector * 32U;
+            }
+            return BH_FAT32_OK;
+        }
+    }
+}
+
+static bh_fat32_status_t resolve_path_loc(bh_fat32_t *fs,
+                                          const char *path,
+                                          bh_fat32_entry_t *out,
+                                          uint32_t *out_dir_cluster,
+                                          uint32_t *out_sector,
+                                          uint32_t *out_offset) {
+    uint32_t components = 0U;
+    bh_fat32_status_t st = validate_path(path, &components);
+    if (st != BH_FAT32_OK) {
+        return st;
+    }
+    memset(out, 0, sizeof(*out));
+    if (components == 0U) {
+        out->name[0] = '/';
+        out->name[1] = '\0';
+        out->attributes = 0x10U;
+        out->is_dir = true;
+        out->first_cluster = fs->root_cluster;
+        out->size = 0U;
+        if (out_dir_cluster) *out_dir_cluster = fs->root_cluster;
+        if (out_sector) *out_sector = 0U;
+        if (out_offset) *out_offset = 0U;
+        return BH_FAT32_OK;
+    }
+
+    uint32_t dir_cluster = fs->root_cluster;
+    size_t i = (path[0] == '/') ? 1U : 0U;
+    uint32_t index = 0U;
+    while (index < components) {
+        size_t start = i;
+        while (path[i] != '\0' && path[i] != '/') {
+            i++;
+        }
+        size_t clen = i - start;
+        bh_fat32_entry_t entry;
+        uint32_t sector = 0U;
+        uint32_t offset = 0U;
+        st = lookup_in_dir_loc(fs, dir_cluster, path + start, clen, &entry, &sector, &offset);
+        if (st != BH_FAT32_OK) {
+            return st;
+        }
+        bool last = (index + 1U == components);
+        if (!last) {
+            if (!entry.is_dir) {
+                return BH_FAT32_ERR_NOT_DIR;
+            }
+            if (entry.first_cluster < 2U ||
+                entry.first_cluster > fs->cluster_count + 1U) {
+                return BH_FAT32_ERR_CORRUPT;
+            }
+            dir_cluster = entry.first_cluster;
+        } else {
+            *out = entry;
+            if (out_dir_cluster) *out_dir_cluster = dir_cluster;
+            if (out_sector) *out_sector = sector;
+            if (out_offset) *out_offset = offset;
         }
         index++;
         if (i < (size_t)BH_FAT32_MAX_PATH_BYTES && path[i] == '/') {
@@ -1382,7 +1536,8 @@ bh_fat32_status_t bh_fat32_open(bh_fat32_t *fs,
         return st;
     }
     bh_fat32_entry_t entry;
-    st = resolve_path(fs, path, &entry);
+    uint32_t ec = 0U, es = 0U, eo = 0U;
+    st = resolve_path_loc(fs, path, &entry, &ec, &es, &eo);
     if (st != BH_FAT32_OK) {
         return st;
     }
@@ -1409,6 +1564,10 @@ bh_fat32_status_t bh_fat32_open(bh_fat32_t *fs,
     slot->first_cluster = entry.first_cluster;
     slot->size = entry.size;
     slot->position = 0ULL;
+    slot->has_entry_loc = true;
+    slot->entry_cluster = ec;
+    slot->entry_sector = es;
+    slot->entry_offset = eo;
     *out_file = slot;
     return BH_FAT32_OK;
 }
@@ -1514,6 +1673,12 @@ bh_fat32_status_t bh_fat32_close(bh_fat32_t *fs, bh_fat32_file_t *file) {
     if (!slot) {
         return BH_FAT32_ERR_INVALID_ARGUMENT;
     }
+    if (slot->dirty) {
+        bh_fat32_status_t st = bh_fat32_sync(fs, file);
+        if (st != BH_FAT32_OK) {
+            return st;
+        }
+    }
     memset(slot, 0, sizeof(*slot));
     return BH_FAT32_OK;
 }
@@ -1586,5 +1751,786 @@ bh_fat32_status_t bh_fat32_closedir(bh_fat32_t *fs, bh_fat32_dir_t *dir) {
     memset(slot, 0, sizeof(*slot));
     return BH_FAT32_OK;
 }
+
+#if BH_FAT32_WRITE_ENABLED
+
+/* ---------------- write helpers ---------------- */
+
+static bh_fat32_status_t write_sector_buf(bh_fat32_t *fs, uint64_t lba, const void *data) {
+    if (!fs || !fs->volume || !fs->sector_buf) {
+        return BH_FAT32_ERR_INVALID_ARGUMENT;
+    }
+    if (!bh_volume_is_valid(fs->volume)) {
+        return BH_FAT32_ERR_DEVICE_REMOVED;
+    }
+    bh_partition_status_t pst = bh_volume_write(fs->volume, lba, 1U, data);
+    if (pst != BH_PARTITION_OK) {
+        return map_partition_status(pst);
+    }
+    if (fs->buf_valid && fs->buf_lba == lba) {
+        fs->buf_valid = false;
+    }
+    return BH_FAT32_OK;
+}
+
+static bh_fat32_status_t zero_cluster(bh_fat32_t *fs, uint32_t cluster) {
+    uint64_t base = 0ULL;
+    bh_fat32_status_t st = cluster_to_lba(fs, cluster, &base);
+    if (st != BH_FAT32_OK) {
+        return st;
+    }
+    memset(fs->sector_buf, 0, fs->bytes_per_sector);
+    for (uint32_t s = 0U; s < fs->sectors_per_cluster; s++) {
+        st = write_sector_buf(fs, base + (uint64_t)s, fs->sector_buf);
+        if (st != BH_FAT32_OK) {
+            return st;
+        }
+    }
+    return BH_FAT32_OK;
+}
+
+static bh_fat32_status_t fat_set_entry(bh_fat32_t *fs,
+                                       uint32_t cluster,
+                                       uint32_t value) {
+    if (cluster < 2U || cluster > fs->cluster_count + 1U) {
+        return BH_FAT32_ERR_BAD_CLUSTER;
+    }
+    uint64_t byte_off = (uint64_t)cluster * 4ULL;
+    uint64_t sector_index = byte_off / (uint64_t)fs->bytes_per_sector;
+    uint32_t in_sector = (uint32_t)(byte_off % (uint64_t)fs->bytes_per_sector);
+    if (sector_index >= (uint64_t)fs->fat_size_sectors) {
+        return BH_FAT32_ERR_CORRUPT;
+    }
+    value &= 0x0FFFFFFFU;
+    for (uint32_t copy = 0U; copy < fs->fat_count; copy++) {
+        uint64_t fat_start = fs->fat_start_sector +
+                            (uint64_t)copy * (uint64_t)fs->fat_size_sectors;
+        uint64_t rel_lba = fat_start + sector_index;
+        const uint8_t *buf = NULL;
+        bh_fat32_status_t st = read_sector_cached(fs, rel_lba, &buf);
+        if (st != BH_FAT32_OK) {
+            fs->degraded = true;
+            return st;
+        }
+        uint32_t old = rd32(fs->sector_buf + in_sector);
+        uint32_t nv = (old & 0xF0000000U) | value;
+        fs->sector_buf[in_sector] = (uint8_t)(nv & 0xFFU);
+        fs->sector_buf[in_sector + 1U] = (uint8_t)((nv >> 8) & 0xFFU);
+        fs->sector_buf[in_sector + 2U] = (uint8_t)((nv >> 16) & 0xFFU);
+        fs->sector_buf[in_sector + 3U] = (uint8_t)((nv >> 24) & 0xFFU);
+        st = write_sector_buf(fs, rel_lba, fs->sector_buf);
+        if (st != BH_FAT32_OK) {
+            fs->degraded = true;
+            return st;
+        }
+    }
+    return BH_FAT32_OK;
+}
+
+static bh_fat32_status_t write_fsinfo(bh_fat32_t *fs);
+
+static bh_fat32_status_t alloc_cluster(bh_fat32_t *fs, uint32_t *out_cluster) {
+    if (!fs || !out_cluster) {
+        return BH_FAT32_ERR_INVALID_ARGUMENT;
+    }
+    if (fs->degraded) {
+        return BH_FAT32_ERR_DEGRADED;
+    }
+    if (fs->volume && fs->volume->read_only) {
+        return BH_FAT32_ERR_READ_ONLY;
+    }
+    bh_fat32_status_t st = fs_check(fs);
+    if (st != BH_FAT32_OK) {
+        return st;
+    }
+    uint32_t start = fs->fsinfo_next_free;
+    if (start < 2U || start > fs->cluster_count + 1U) {
+        start = 2U;
+    }
+    uint32_t found = 0U;
+    /* Two passes to wrap around. */
+    for (uint32_t pass = 0U; pass < 2U && found == 0U; pass++) {
+        uint32_t begin = (pass == 0U) ? start : 2U;
+        uint32_t end = (pass == 0U) ? (fs->cluster_count + 2U) : start;
+        for (uint32_t c = begin; c < end && c <= fs->cluster_count + 1U; c++) {
+            uint32_t val = 0U;
+            st = fat_get_entry(fs, c, &val);
+            if (st != BH_FAT32_OK) {
+                return st;
+            }
+            if (val == 0U) {
+                found = c;
+                break;
+            }
+        }
+    }
+    if (found == 0U) {
+        return BH_FAT32_ERR_NO_SPACE;
+    }
+    st = fat_set_entry(fs, found, 0x0FFFFFFFU);
+    if (st != BH_FAT32_OK) {
+        return st;
+    }
+    if (fs->fsinfo_free_clusters > 0U) {
+        fs->fsinfo_free_clusters--;
+    }
+    fs->fsinfo_next_free = found + 1U;
+    if (fs->fsinfo_next_free > fs->cluster_count + 1U) {
+        fs->fsinfo_next_free = 2U;
+    }
+    if (fs->fsinfo_present) {
+        st = write_fsinfo(fs);
+        if (st != BH_FAT32_OK) {
+            fs->degraded = true;
+            return st;
+        }
+    }
+    *out_cluster = found;
+    return BH_FAT32_OK;
+}
+
+static bh_fat32_status_t write_fsinfo(bh_fat32_t *fs) {
+    if (!fs || !fs->fsinfo_present) {
+        return BH_FAT32_OK;
+    }
+    uint64_t lba = fs->fsinfo_sector;
+    const uint8_t *buf = NULL;
+    bh_fat32_status_t st = read_sector_cached(fs, lba, &buf);
+    if (st != BH_FAT32_OK) {
+        fs->degraded = true;
+        return st;
+    }
+    uint8_t *p = fs->sector_buf;
+    p[0] = 0x52U; p[1] = 0x52U; p[2] = 0x61U; p[3] = 0x41U;
+    uint32_t off = 484U;
+    if (off + 4U <= fs->bytes_per_sector) {
+        p[off] = 0x72U; p[off + 1U] = 0x72U; p[off + 2U] = 0x41U; p[off + 3U] = 0x61U;
+    }
+    uint32_t fc = fs->fsinfo_free_clusters;
+    if (488U + 4U <= fs->bytes_per_sector) {
+        p[488] = (uint8_t)(fc & 0xFFU);
+        p[489] = (uint8_t)((fc >> 8) & 0xFFU);
+        p[490] = (uint8_t)((fc >> 16) & 0xFFU);
+        p[491] = (uint8_t)((fc >> 24) & 0xFFU);
+    }
+    uint32_t nf = fs->fsinfo_next_free;
+    if (492U + 4U <= fs->bytes_per_sector) {
+        p[492] = (uint8_t)(nf & 0xFFU);
+        p[493] = (uint8_t)((nf >> 8) & 0xFFU);
+        p[494] = (uint8_t)((nf >> 16) & 0xFFU);
+        p[495] = (uint8_t)((nf >> 24) & 0xFFU);
+    }
+    if (512U <= fs->bytes_per_sector) {
+        p[508] = 0xAAU; p[509] = 0x55U; p[510] = 0x00U; p[511] = 0x00U;
+    }
+    st = write_sector_buf(fs, lba, fs->sector_buf);
+    if (st != BH_FAT32_OK) {
+        fs->degraded = true;
+        return st;
+    }
+    return BH_FAT32_OK;
+}
+
+static bh_fat32_status_t ensure_cluster_at(bh_fat32_t *fs,
+                                           bh_fat32_file_t *slot,
+                                           uint32_t index,
+                                           uint32_t *out_cluster) {
+    if (slot->first_cluster == 0U) {
+        if (index != 0U) {
+            return BH_FAT32_ERR_OUT_OF_RANGE;
+        }
+        uint32_t c = 0U;
+        bh_fat32_status_t st = alloc_cluster(fs, &c);
+        if (st != BH_FAT32_OK) {
+            return st;
+        }
+        st = zero_cluster(fs, c);
+        if (st != BH_FAT32_OK) {
+            fs->degraded = true;
+            return st;
+        }
+        slot->first_cluster = c;
+        *out_cluster = c;
+        return BH_FAT32_OK;
+    }
+    uint32_t cluster = slot->first_cluster;
+    for (uint32_t i = 0U; i < index; i++) {
+        uint32_t next = 0U;
+        bool eoc = false;
+        bh_fat32_status_t st = fat_next_cluster(fs, cluster, &next, &eoc);
+        if (st != BH_FAT32_OK) {
+            return st;
+        }
+        if (eoc) {
+            uint32_t nc = 0U;
+            st = alloc_cluster(fs, &nc);
+            if (st != BH_FAT32_OK) {
+                return st;
+            }
+            st = zero_cluster(fs, nc);
+            if (st != BH_FAT32_OK) {
+                fs->degraded = true;
+                return st;
+            }
+            st = fat_set_entry(fs, cluster, nc);
+            if (st != BH_FAT32_OK) {
+                return st;
+            }
+            st = fat_set_entry(fs, nc, 0x0FFFFFFFU);
+            if (st != BH_FAT32_OK) {
+                return st;
+            }
+            cluster = nc;
+        } else {
+            cluster = next;
+        }
+    }
+    *out_cluster = cluster;
+    return BH_FAT32_OK;
+}
+
+static bh_fat32_status_t name_to_short(const char *name, uint8_t *out) {
+    size_t len = strlen(name);
+    if (len == 0U || len > 12U) {
+        return BH_FAT32_ERR_BAD_NAME;
+    }
+    size_t dot = len;
+    for (size_t i = 0U; i < len; i++) {
+        if (name[i] == '.') {
+            dot = i;
+        }
+    }
+    bool has_ext = (dot != len);
+    /* only last dot counts; recompute if multiple */
+    size_t last_dot = len;
+    for (size_t i = 0U; i < len; i++) {
+        if (name[i] == '.') {
+            last_dot = i;
+        }
+    }
+    has_ext = (last_dot != len);
+    size_t base_len = has_ext ? last_dot : len;
+    size_t ext_len = has_ext ? (len - last_dot - 1U) : 0U;
+    if (base_len == 0U || base_len > 8U) {
+        return BH_FAT32_ERR_BAD_NAME;
+    }
+    if (ext_len > 3U) {
+        return BH_FAT32_ERR_BAD_NAME;
+    }
+    for (size_t i = 0U; i < len; i++) {
+        char c = name[i];
+        if (c == '/' || c == '\\' || c < 0x20) {
+            return BH_FAT32_ERR_BAD_NAME;
+        }
+    }
+    memset(out, ' ', 11);
+    for (size_t i = 0U; i < base_len; i++) {
+        char c = name[i];
+        if (c >= 'a' && c <= 'z') {
+            c = (char)(c - 'a' + 'A');
+        }
+        out[i] = (uint8_t)c;
+    }
+    if (has_ext) {
+        for (size_t i = 0U; i < ext_len; i++) {
+            char c = name[last_dot + 1U + i];
+            if (c >= 'a' && c <= 'z') {
+                c = (char)(c - 'a' + 'A');
+            }
+            out[8U + i] = (uint8_t)c;
+        }
+    }
+    return BH_FAT32_OK;
+}
+
+static bh_fat32_status_t find_dir_slot(bh_fat32_t *fs,
+                                       uint32_t dir_cluster,
+                                       uint32_t *out_sector,
+                                       uint32_t *out_offset) {
+    uint32_t cluster = dir_cluster;
+    for (;;) {
+        uint64_t base = 0ULL;
+        bh_fat32_status_t st = cluster_to_lba(fs, cluster, &base);
+        if (st != BH_FAT32_OK) {
+            return st;
+        }
+        for (uint32_t s = 0U; s < fs->sectors_per_cluster; s++) {
+            uint64_t lba = base + (uint64_t)s;
+            const uint8_t *buf = NULL;
+            st = read_sector_cached(fs, lba, &buf);
+            if (st != BH_FAT32_OK) {
+                return st;
+            }
+            for (uint32_t off = 0U; off < fs->bytes_per_sector; off += 32U) {
+                if (fs->sector_buf[off] == 0x00U ||
+                    fs->sector_buf[off] == 0xE5U) {
+                    *out_sector = (uint32_t)lba;
+                    *out_offset = off;
+                    return BH_FAT32_OK;
+                }
+            }
+        }
+        uint32_t next = 0U;
+        bool eoc = false;
+        st = fat_next_cluster(fs, cluster, &next, &eoc);
+        if (st != BH_FAT32_OK) {
+            return st;
+        }
+        if (!eoc) {
+            cluster = next;
+            continue;
+        }
+        uint32_t nc = 0U;
+        st = alloc_cluster(fs, &nc);
+        if (st != BH_FAT32_OK) {
+            return st;
+        }
+        st = zero_cluster(fs, nc);
+        if (st != BH_FAT32_OK) {
+            fs->degraded = true;
+            return st;
+        }
+        st = fat_set_entry(fs, cluster, nc);
+        if (st != BH_FAT32_OK) {
+            return st;
+        }
+        st = fat_set_entry(fs, nc, 0x0FFFFFFFU);
+        if (st != BH_FAT32_OK) {
+            return st;
+        }
+        st = cluster_to_lba(fs, nc, &base);
+        if (st != BH_FAT32_OK) {
+            return st;
+        }
+        *out_sector = (uint32_t)base;
+        *out_offset = 0U;
+        return BH_FAT32_OK;
+    }
+}
+
+static bh_fat32_status_t file_write_core(bh_fat32_t *fs,
+                                         bh_fat32_file_t *slot,
+                                         uint64_t offset,
+                                         const void *buf,
+                                         size_t len,
+                                         size_t *out_written) {
+    if (offset > slot->size) {
+        return BH_FAT32_ERR_OUT_OF_RANGE;
+    }
+    if (len > 0U && (uint64_t)offset + (uint64_t)len > 0xFFFFFFFFULL) {
+        return BH_FAT32_ERR_OVERFLOW;
+    }
+    const uint8_t *src = (const uint8_t *)buf;
+    size_t remaining = len;
+    size_t written = 0U;
+    uint64_t pos = offset;
+    while (remaining > 0U) {
+        uint64_t cluster_index = pos / (uint64_t)fs->cluster_bytes;
+        if (cluster_index > 0xFFFFFFFFULL) {
+            if (out_written) {
+                *out_written = written;
+            }
+            return BH_FAT32_ERR_OVERFLOW;
+        }
+        uint32_t cluster = 0U;
+        bh_fat32_status_t st = ensure_cluster_at(fs, slot, (uint32_t)cluster_index, &cluster);
+        if (st != BH_FAT32_OK) {
+            if (out_written) {
+                *out_written = written;
+            }
+            return st;
+        }
+        size_t in_cluster = (size_t)(pos % (uint64_t)fs->cluster_bytes);
+        size_t sector_remain = (size_t)fs->bytes_per_sector - (in_cluster % (size_t)fs->bytes_per_sector);
+        size_t cluster_remain = (size_t)fs->cluster_bytes - in_cluster;
+        size_t chunk = remaining;
+        if (chunk > sector_remain) {
+            chunk = sector_remain;
+        }
+        if (chunk > cluster_remain) {
+            chunk = cluster_remain;
+        }
+        if (chunk == 0U) {
+            if (out_written) {
+                *out_written = written;
+            }
+            return BH_FAT32_ERR_IO;
+        }
+        uint32_t sector_in_cluster = (uint32_t)(in_cluster / (size_t)fs->bytes_per_sector);
+        uint64_t base = 0ULL;
+        st = cluster_to_lba(fs, cluster, &base);
+        if (st != BH_FAT32_OK) {
+            if (out_written) {
+                *out_written = written;
+            }
+            return st;
+        }
+        uint64_t lba = base + (uint64_t)sector_in_cluster;
+        uint32_t in_sector_offset = (uint32_t)(in_cluster % (size_t)fs->bytes_per_sector);
+        if (in_sector_offset == 0U && chunk == (size_t)fs->bytes_per_sector) {
+            st = write_sector_buf(fs, lba, src);
+        } else {
+            const uint8_t *rbuf = NULL;
+            st = read_sector_cached(fs, lba, &rbuf);
+            if (st != BH_FAT32_OK) {
+                if (out_written) {
+                    *out_written = written;
+                }
+                return st;
+            }
+            memcpy(fs->sector_buf + in_sector_offset, src, chunk);
+            st = write_sector_buf(fs, lba, fs->sector_buf);
+        }
+        if (st != BH_FAT32_OK) {
+            if (out_written) {
+                *out_written = written;
+            }
+            return st;
+        }
+        src += chunk;
+        pos += chunk;
+        remaining -= chunk;
+        written += chunk;
+    }
+    if (pos > slot->size) {
+        slot->size = (uint32_t)pos;
+    }
+    slot->dirty = true;
+    if (out_written) {
+        *out_written = written;
+    }
+    return BH_FAT32_OK;
+}
+
+/* ---------------- public write API ---------------- */
+
+bh_fat32_status_t bh_fat32_create(bh_fat32_t *fs,
+                                  const char *path,
+                                  bh_fat32_file_t **out_file) {
+    return bh_fat32_create_file(fs, path, out_file);
+}
+
+bh_fat32_status_t bh_fat32_create_file(bh_fat32_t *fs,
+                                       const char *path,
+                                       bh_fat32_file_t **out_file) {
+    if (!fs || !path || !out_file) {
+        return BH_FAT32_ERR_INVALID_ARGUMENT;
+    }
+    *out_file = NULL;
+    bh_fat32_status_t st = fs_check(fs);
+    if (st != BH_FAT32_OK) {
+        return st;
+    }
+    if (fs->degraded) {
+        return BH_FAT32_ERR_DEGRADED;
+    }
+    if (fs->volume->read_only) {
+        return BH_FAT32_ERR_READ_ONLY;
+    }
+    uint32_t components = 0U;
+    st = validate_path(path, &components);
+    if (st != BH_FAT32_OK) {
+        return st;
+    }
+    if (components == 0U) {
+        return BH_FAT32_ERR_BAD_NAME;
+    }
+    size_t plen = strlen(path);
+    size_t last_slash = plen;
+    while (last_slash > 0U && path[last_slash - 1U] != '/') {
+        last_slash--;
+    }
+    const char *name = path + last_slash;
+    if (*name == '/') {
+        name++;
+    }
+    if (name[0] == '\0') {
+        return BH_FAT32_ERR_BAD_NAME;
+    }
+    char parent_path[BH_FAT32_MAX_PATH_BYTES];
+    if (last_slash <= 1U) {
+        parent_path[0] = '/';
+        parent_path[1] = '\0';
+    } else {
+        memcpy(parent_path, path, last_slash);
+        parent_path[last_slash] = '\0';
+    }
+    bh_fat32_entry_t parent_entry;
+    st = resolve_path(fs, parent_path, &parent_entry);
+    if (st != BH_FAT32_OK) {
+        return st;
+    }
+    if (!parent_entry.is_dir) {
+        return BH_FAT32_ERR_NOT_DIR;
+    }
+    uint32_t parent_cluster = parent_entry.first_cluster;
+    bh_fat32_entry_t existing;
+    st = lookup_in_dir(fs, parent_cluster, name, strlen(name), &existing);
+    if (st == BH_FAT32_OK) {
+        return BH_FAT32_ERR_EXISTS;
+    }
+    if (st != BH_FAT32_ERR_NOT_FOUND) {
+        return st;
+    }
+    uint8_t shortname[11];
+    st = name_to_short(name, shortname);
+    if (st != BH_FAT32_OK) {
+        return st;
+    }
+    uint32_t sector = 0U;
+    uint32_t offset = 0U;
+    st = find_dir_slot(fs, parent_cluster, &sector, &offset);
+    if (st != BH_FAT32_OK) {
+        return st;
+    }
+    uint8_t entrybuf[32];
+    memset(entrybuf, 0, sizeof(entrybuf));
+    memcpy(entrybuf, shortname, 11);
+    entrybuf[11] = 0x20U;
+    const uint8_t *buf = NULL;
+    st = read_sector_cached(fs, sector, &buf);
+    if (st != BH_FAT32_OK) {
+        fs->degraded = true;
+        return st;
+    }
+    memcpy(fs->sector_buf + offset, entrybuf, 32);
+    st = write_sector_buf(fs, sector, fs->sector_buf);
+    if (st != BH_FAT32_OK) {
+        fs->degraded = true;
+        return st;
+    }
+    bh_fat32_file_t *slot = NULL;
+    for (uint32_t i = 0U; i < BH_FAT32_MAX_OPEN_FILES; i++) {
+        if (!fs->files[i].in_use) {
+            slot = &fs->files[i];
+            break;
+        }
+    }
+    if (!slot) {
+        return BH_FAT32_ERR_LIMIT_EXCEEDED;
+    }
+    memset(slot, 0, sizeof(*slot));
+    slot->in_use = true;
+    slot->attributes = 0x20U;
+    slot->first_cluster = 0U;
+    slot->size = 0U;
+    slot->position = 0ULL;
+    slot->dirty = false;
+    slot->has_entry_loc = true;
+    slot->entry_cluster = parent_cluster;
+    slot->entry_sector = sector;
+    slot->entry_offset = offset;
+    *out_file = slot;
+    return BH_FAT32_OK;
+}
+
+bh_fat32_status_t bh_fat32_write(bh_fat32_t *fs,
+                                 bh_fat32_file_t *file,
+                                 const void *buf,
+                                 size_t len,
+                                 size_t *out_written) {
+    if (!fs || !file || (buf == NULL && len > 0U)) {
+        return BH_FAT32_ERR_INVALID_ARGUMENT;
+    }
+    if (out_written) {
+        *out_written = 0U;
+    }
+    if (fs->degraded) {
+        return BH_FAT32_ERR_DEGRADED;
+    }
+    bh_fat32_status_t st = fs_check(fs);
+    if (st != BH_FAT32_OK) {
+        return st;
+    }
+    if (fs->volume->read_only) {
+        return BH_FAT32_ERR_READ_ONLY;
+    }
+    bh_fat32_file_t *slot = find_registered_file(fs, file);
+    if (!slot) {
+        return BH_FAT32_ERR_INVALID_ARGUMENT;
+    }
+    if (len == 0U) {
+        return BH_FAT32_OK;
+    }
+    size_t written = 0U;
+    st = file_write_core(fs, slot, slot->position, buf, len, &written);
+    if (st == BH_FAT32_OK) {
+        slot->position += (uint64_t)written;
+    }
+    if (out_written) {
+        *out_written = written;
+    }
+    return st;
+}
+
+bh_fat32_status_t bh_fat32_write_at(bh_fat32_t *fs,
+                                    bh_fat32_file_t *file,
+                                    uint64_t offset,
+                                    const void *buf,
+                                    size_t len,
+                                    size_t *out_written) {
+    if (!fs || !file || (buf == NULL && len > 0U) || !out_written) {
+        return BH_FAT32_ERR_INVALID_ARGUMENT;
+    }
+    *out_written = 0U;
+    if (fs->degraded) {
+        return BH_FAT32_ERR_DEGRADED;
+    }
+    bh_fat32_status_t st = fs_check(fs);
+    if (st != BH_FAT32_OK) {
+        return st;
+    }
+    if (fs->volume->read_only) {
+        return BH_FAT32_ERR_READ_ONLY;
+    }
+    bh_fat32_file_t *slot = find_registered_file(fs, file);
+    if (!slot) {
+        return BH_FAT32_ERR_INVALID_ARGUMENT;
+    }
+    if (len == 0U) {
+        return BH_FAT32_OK;
+    }
+    size_t written = 0U;
+    st = file_write_core(fs, slot, offset, buf, len, &written);
+    *out_written = written;
+    return st;
+}
+
+bh_fat32_status_t bh_fat32_sync(bh_fat32_t *fs, bh_fat32_file_t *file) {
+    if (!fs || !file) {
+        return BH_FAT32_ERR_INVALID_ARGUMENT;
+    }
+    if (fs->degraded) {
+        return BH_FAT32_ERR_DEGRADED;
+    }
+    bh_fat32_status_t st = fs_check(fs);
+    if (st != BH_FAT32_OK) {
+        return st;
+    }
+    if (fs->volume->read_only) {
+        return BH_FAT32_ERR_READ_ONLY;
+    }
+    bh_fat32_file_t *slot = find_registered_file(fs, file);
+    if (!slot) {
+        return BH_FAT32_ERR_INVALID_ARGUMENT;
+    }
+    if (!slot->has_entry_loc) {
+        slot->dirty = false;
+        return BH_FAT32_OK;
+    }
+    uint64_t lba = slot->entry_sector;
+    const uint8_t *buf = NULL;
+    st = read_sector_cached(fs, lba, &buf);
+    if (st != BH_FAT32_OK) {
+        fs->degraded = true;
+        return st;
+    }
+    uint32_t off = slot->entry_offset;
+    uint32_t fc = slot->first_cluster;
+    fs->sector_buf[off + 20U] = (uint8_t)((fc >> 16) & 0xFFU);
+    fs->sector_buf[off + 21U] = (uint8_t)((fc >> 24) & 0xFFU);
+    fs->sector_buf[off + 26U] = (uint8_t)(fc & 0xFFU);
+    fs->sector_buf[off + 27U] = (uint8_t)((fc >> 8) & 0xFFU);
+    uint32_t sz = slot->size;
+    fs->sector_buf[off + 28U] = (uint8_t)(sz & 0xFFU);
+    fs->sector_buf[off + 29U] = (uint8_t)((sz >> 8) & 0xFFU);
+    fs->sector_buf[off + 30U] = (uint8_t)((sz >> 16) & 0xFFU);
+    fs->sector_buf[off + 31U] = (uint8_t)((sz >> 24) & 0xFFU);
+    st = write_sector_buf(fs, lba, fs->sector_buf);
+    if (st != BH_FAT32_OK) {
+        fs->degraded = true;
+        return st;
+    }
+    st = bh_fat32_flush_volume(fs);
+    if (st != BH_FAT32_OK) {
+        return st;
+    }
+    slot->dirty = false;
+    return BH_FAT32_OK;
+}
+
+bh_fat32_status_t bh_fat32_flush(bh_fat32_t *fs, bh_fat32_file_t *file) {
+    return bh_fat32_sync(fs, file);
+}
+
+bh_fat32_status_t bh_fat32_fsync(bh_fat32_t *fs, bh_fat32_file_t *file) {
+    return bh_fat32_sync(fs, file);
+}
+
+bh_fat32_status_t bh_fat32_flush_volume(bh_fat32_t *fs) {
+    if (!fs) {
+        return BH_FAT32_ERR_INVALID_ARGUMENT;
+    }
+    if (fs->degraded) {
+        return BH_FAT32_ERR_DEGRADED;
+    }
+    bh_fat32_status_t st = fs_check(fs);
+    if (st != BH_FAT32_OK) {
+        return st;
+    }
+    if (fs->volume->read_only) {
+        return BH_FAT32_ERR_READ_ONLY;
+    }
+    bh_partition_status_t pst = bh_volume_flush(fs->volume);
+    if (pst != BH_PARTITION_OK) {
+        fs->degraded = true;
+        return map_partition_status(pst);
+    }
+    return BH_FAT32_OK;
+}
+
+bool bh_fat32_is_degraded(const bh_fat32_t *fs) {
+    if (!fs) {
+        return true;
+    }
+    return fs->degraded;
+}
+
+#else /* BH_FAT32_WRITE_ENABLED */
+
+bh_fat32_status_t bh_fat32_create(bh_fat32_t *fs, const char *path,
+                                  bh_fat32_file_t **out_file) {
+    (void)fs; (void)path; (void)out_file;
+    return BH_FAT32_ERR_DISABLED;
+}
+bh_fat32_status_t bh_fat32_create_file(bh_fat32_t *fs, const char *path,
+                                       bh_fat32_file_t **out_file) {
+    (void)fs; (void)path; (void)out_file;
+    return BH_FAT32_ERR_DISABLED;
+}
+bh_fat32_status_t bh_fat32_write(bh_fat32_t *fs, bh_fat32_file_t *file,
+                                 const void *buf, size_t len,
+                                 size_t *out_written) {
+    (void)fs; (void)file; (void)buf; (void)len; (void)out_written;
+    return BH_FAT32_ERR_DISABLED;
+}
+bh_fat32_status_t bh_fat32_write_at(bh_fat32_t *fs, bh_fat32_file_t *file,
+                                    uint64_t offset, const void *buf, size_t len,
+                                    size_t *out_written) {
+    (void)fs; (void)file; (void)offset; (void)buf; (void)len; (void)out_written;
+    return BH_FAT32_ERR_DISABLED;
+}
+bh_fat32_status_t bh_fat32_sync(bh_fat32_t *fs, bh_fat32_file_t *file) {
+    (void)fs; (void)file;
+    return BH_FAT32_ERR_DISABLED;
+}
+bh_fat32_status_t bh_fat32_flush(bh_fat32_t *fs, bh_fat32_file_t *file) {
+    (void)fs; (void)file;
+    return BH_FAT32_ERR_DISABLED;
+}
+bh_fat32_status_t bh_fat32_fsync(bh_fat32_t *fs, bh_fat32_file_t *file) {
+    (void)fs; (void)file;
+    return BH_FAT32_ERR_DISABLED;
+}
+bh_fat32_status_t bh_fat32_flush_volume(bh_fat32_t *fs) {
+    (void)fs;
+    return BH_FAT32_ERR_DISABLED;
+}
+bool bh_fat32_is_degraded(const bh_fat32_t *fs) {
+    (void)fs;
+    return true;
+}
+
+#endif /* BH_FAT32_WRITE_ENABLED */
 
 #endif /* BH_STORAGE_ENABLE_FAT32 */
