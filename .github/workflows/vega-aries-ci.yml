@@ -11,6 +11,7 @@ on:
       - "delivery/linker/**"
       - "experience/apps/aries_v3/**"
       - "tools/board/**"
+      - "quality/tests/aries_v3/**"
       - ".github/workflows/vega-aries-ci.yml"
   workflow_dispatch:
 
@@ -34,12 +35,18 @@ jobs:
           ./nirmaan board validate aries_v3
           ./nirmaan verify --all-boards
           python3 tools/board/linker_generator.py --board aries_v3 -o build/aries_v3_ci.ld
+          python3 -c "import yaml, glob; [yaml.safe_load(open(f)) for f in glob.glob('delivery/targets/**/riscv32_aries*.yaml', recursive=True)]"
 
       - name: Gate 4 - Run ARIES v3.0 board & host RT unit tests
         run: |
           python3 -m pytest -q quality/tests/board/ quality/tests/aries_v3/
 
-  gate2-3-rv32im-build-and-budget:
+      - name: Layer & architecture checks
+        run: |
+          python3 tools/lint/check_layer_references.py --strict --baseline tools/lint/baselines/layer_references.allowlist
+          python3 tools/lint/check_cmake_dependencies.py
+
+  gate2-3-rv32im-apps-and-budgets:
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     strategy:
@@ -54,6 +61,7 @@ jobs:
           - APP_006
           - APP_007
           - APP_008
+          - APP_009
     steps:
       - uses: actions/checkout@v4
         with:
@@ -68,7 +76,7 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE=delivery/cmake/toolchains/riscv32-elf.cmake \
             -DBHARAT_ARCH_FAMILY=RISCV32 \
             -DBHARAT_TARGET_BOARD=aries_v3 \
-            -DBHARAT_DEVICE_PROFILE=MICRO \
+            -DBHARAT_DEVICE_PROFILE=RTOS \
             -DBHARAT_PERSONALITY_PROFILE=NATIVE \
             -DBHARAT_ISA_BASELINE=RV32IM \
             -DBHARAT_MAX_CORES=1 \
@@ -95,6 +103,9 @@ jobs:
             --elf "build/aries-${{ matrix.app }}/kernel/kernel.elf" \
             --out-dir "build/vega-reports/${{ matrix.app }}" \
             --app "${{ matrix.app }}"
+          cp "build/aries-${{ matrix.app }}/kernel/kernel.elf" "build/vega-reports/${{ matrix.app }}/"
+          cp "build/aries-${{ matrix.app }}/kernel/kernel.map" "build/vega-reports/${{ matrix.app }}/"
+          sha256sum "build/vega-reports/${{ matrix.app }}/kernel.bin" > "build/vega-reports/${{ matrix.app }}/firmware.sha256"
 
       - name: Upload VEGA ARIES qualification artifacts
         if: always()
@@ -103,10 +114,34 @@ jobs:
           name: aries-${{ matrix.app }}
           path: build/vega-reports/${{ matrix.app }}/
 
-  gate5-renode-simulation:
-    needs: gate2-3-rv32im-build-and-budget
+  gate2b-memory-budget-profiles:
     runs-on: ubuntu-26.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - riscv32_aries_v3_native_32k
+          - riscv32_aries_v3_native_64k
+          - riscv32_aries_v3_native_128k
+          - riscv32_aries_v3_native_256k
+          - riscv32_aries_v3_rt_bench
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: tools/environment/setup.sh --profile build
+
+      - name: Build target YAML (${{ matrix.target }})
+        run: |
+          python3 tools/build.py build --target-yaml "delivery/targets/boards/${{ matrix.target }}.yaml"
+
+  gate5-renode-simulation:
+    needs: gate2-3-rv32im-apps-and-budgets
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -117,9 +152,24 @@ jobs:
           tools/environment/setup.sh --profile build --with-renode
           echo "RENODE_PATH=$HOME/.local/opt/renode/renode" >> "$GITHUB_ENV"
 
-      - name: Run Renode smoke boot for ARIES v3.0
+      - name: Run Renode smoke boot and APP_009 benchmark
         run: |
           ./nirmaan doctor --profile renode
           python3 tools/build.py all \
             --target-yaml delivery/targets/renode/riscv32_aries_v3_micro.yaml \
             --smoke
+          python3 tools/build.py all \
+            --target-yaml delivery/targets/renode/riscv32_aries_v3_rt_bench.yaml \
+            --smoke
+          python3 tools/board/parse_aries_bench.py \
+            --log build/riscv32-qemu-mmu-lite-headless/manifests/boot.log \
+            --out build/evidence/aries_v3_benchmark.json
+
+      - name: Upload Renode evidence and benchmark reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aries-renode-evidence
+          path: |
+            build/evidence/
+            build/riscv32-qemu-mmu-lite-headless/manifests/boot.log

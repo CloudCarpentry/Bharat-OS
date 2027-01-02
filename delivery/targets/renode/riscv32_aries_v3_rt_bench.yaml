@@ -31,7 +31,7 @@ build:
     BHARAT_ENABLE_KERNEL_SELFTESTS: 'OFF'
     BHARAT_BOOT_GUI: 'OFF'
     BHARAT_KMEM_ALLOCATOR: RT_POOL
-    BHARAT_ARIES_APP: APP_001
+    BHARAT_ARIES_APP: APP_009
 kernel:
   canonical_artifacts:
     elf: kernel/kernel.elf

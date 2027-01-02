@@ -12,14 +12,14 @@ MEMORY
 {
 {% for name, region in board.memory.items() %}
   {% if region.type != "reserved" %}
-  {{ name | upper }} ({% if region.executable and region.writable %}rwx{% elif region.executable %}rx{% elif region.writable %}rwx{% else %}r{% endif %}) : ORIGIN = 0x{{ "%08X" % region.origin }}, LENGTH = {{ region.length // 1024 }}K
+  {{ name | upper }} ({% if region.executable and region.writable %}rwx{% elif region.executable %}rx{% elif region.writable %}rwx{% else %}r{% endif %}) : ORIGIN = 0x{{ "%08X" % region.origin }}, LENGTH = {% if name == ram_region_name and effective_ram_length_kb %}{{ effective_ram_length_kb }}K{% else %}{{ region.length // 1024 }}K{% endif %}
   {% endif %}
 {% endfor %}
 }
 
-__stack_size = {{ board.runtime.kernel_stack }};
+__stack_size = {{ effective_stack_bytes if effective_stack_bytes is defined else board.runtime.kernel_stack }};
 __app_stack_size = {{ board.runtime.application_stack }};
-__heap_size = {{ board.runtime.heap }};
+__heap_size = {{ effective_heap_bytes if effective_heap_bytes is defined else board.runtime.heap }};
 __sram_origin = ORIGIN({{ ram_region_name | upper }});
 __sram_length = LENGTH({{ ram_region_name | upper }});
 __sram_end = __sram_origin + __sram_length;

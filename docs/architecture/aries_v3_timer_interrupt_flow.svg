@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 340" width="880" height="340" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1e293b"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0284c7"/>
+    </marker>
+  </defs>
+  <rect width="880" height="340" fill="#f8fafc" rx="8"/>
+  <text x="440" y="28" text-anchor="middle" font-size="15" font-weight="bold" fill="#0f172a">THEJAS32 / ARIES v3.0 Hardware-Driven Timer &amp; PLIC Interrupt Architecture</text>
+
+  <!-- Timer0 Block -->
+  <rect x="28" y="65" width="185" height="120" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="2"/>
+  <text x="120" y="88" text-anchor="middle" font-size="12" font-weight="bold" fill="#0369a1">THEJAS32 Timer0</text>
+  <text x="120" y="106" text-anchor="middle" font-size="10" fill="#334155">Base: 0x10000A00</text>
+  <text x="120" y="122" text-anchor="middle" font-size="10" fill="#334155">CLK: 100 MHz (10 ns)</text>
+  <text x="120" y="138" text-anchor="middle" font-size="10" fill="#334155">LOAD = 100,000 (1 kHz)</text>
+  <text x="120" y="154" text-anchor="middle" font-size="10" fill="#334155">CTRL: EN | PERIODIC | IE</text>
+  <text x="120" y="170" text-anchor="middle" font-size="10" fill="#334155">EOI: Read-to-clear</text>
+
+  <!-- PLIC Block -->
+  <rect x="255" y="65" width="185" height="120" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="2"/>
+  <text x="347" y="88" text-anchor="middle" font-size="12" font-weight="bold" fill="#b45309">THEJAS32 PLIC</text>
+  <text x="347" y="106" text-anchor="middle" font-size="10" fill="#334155">Base: 0x20010000</text>
+  <text x="347" y="122" text-anchor="middle" font-size="10" fill="#334155">Source 7: Timer0</text>
+  <text x="347" y="138" text-anchor="middle" font-size="10" fill="#334155">Priority &amp; Enable Mask</text>
+  <text x="347" y="154" text-anchor="middle" font-size="10" fill="#334155">Claim: +0x200004</text>
+  <text x="347" y="170" text-anchor="middle" font-size="10" fill="#334155">Complete: Write src ID</text>
+
+  <!-- RV32IM Core Block -->
+  <rect x="485" y="65" width="175" height="120" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="2"/>
+  <text x="572" y="88" text-anchor="middle" font-size="12" font-weight="bold" fill="#15803d">VEGA ET1031 (RV32IM)</text>
+  <text x="572" y="106" text-anchor="middle" font-size="10" fill="#334155">M-mode Only (Zicsr)</text>
+  <text x="572" y="122" text-anchor="middle" font-size="10" fill="#334155">mstatus.MIE = 1</text>
+  <text x="572" y="138" text-anchor="middle" font-size="10" fill="#334155">mie.MEIE (bit 11) = 1</text>
+  <text x="572" y="154" text-anchor="middle" font-size="10" fill="#334155">mcause = 0x8000000B</text>
+  <text x="572" y="170" text-anchor="middle" font-size="10" fill="#334155">mcycle / mcycleh (64b)</text>
+
+  <!-- Compact RT Scheduler Block -->
+  <rect x="700" y="65" width="155" height="120" rx="6" fill="#ede9fe" stroke="#7c3aed" stroke-width="2"/>
+  <text x="777" y="88" text-anchor="middle" font-size="12" font-weight="bold" fill="#6d28d9">Compact RT Kernel</text>
+  <text x="777" y="106" text-anchor="middle" font-size="10" fill="#334155">hal_timer_isr()</text>
+  <text x="777" y="122" text-anchor="middle" font-size="10" fill="#334155">bh_rt_hw_tick_isr(1)</text>
+  <text x="777" y="138" text-anchor="middle" font-size="10" fill="#334155">bh_rt_timers_poll()</text>
+  <text x="777" y="154" text-anchor="middle" font-size="10" fill="#334155">Priority + RR Dispatch</text>
+  <text x="777" y="170" text-anchor="middle" font-size="10" fill="#334155">Idle -> WFI</text>
+
+  <!-- Arrows -->
+  <line x1="213" y1="125" x2="250" y2="125" stroke="#1e293b" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="231" y="116" text-anchor="middle" font-size="9" fill="#475569">IRQ7</text>
+
+  <line x1="440" y1="125" x2="480" y2="125" stroke="#1e293b" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="460" y="116" text-anchor="middle" font-size="9" fill="#475569">MEIP</text>
+
+  <line x1="660" y1="125" x2="695" y2="125" stroke="#1e293b" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="677" y="116" text-anchor="middle" font-size="9" fill="#475569">trap</text>
+
+  <!-- Bottom Trap / Exception Path -->
+  <rect x="28" y="220" width="827" height="92" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+  <text x="441" y="242" text-anchor="middle" font-size="12" font-weight="bold" fill="#991b1b">Synchronous Exception &amp; Unexpected IRQ Fail-Closed Path</text>
+  <text x="441" y="262" text-anchor="middle" font-size="10" fill="#334155">1. mcause MSB == 0 (Sync Exception): NEVER advances mepc silently. Prints cause, mepc, mtval, mstatus &amp; halts (MIE=0, WFI).</text>
+  <text x="441" y="280" text-anchor="middle" font-size="10" fill="#334155">2. Unexpected PLIC Source: Logs [IRQ] Unexpected PLIC source=N, masks source in PLIC_ENABLE, completes claim, increments counter.</text>
+  <text x="441" y="298" text-anchor="middle" font-size="10" fill="#334155">3. Timer Masking: Clearing INTR_EN + PLIC mask stops periodic task releases; restoring resumes cleanly without catch-up storm.</text>
+</svg>

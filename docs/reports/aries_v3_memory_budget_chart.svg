@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 320" width="860" height="320" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">
+  <rect width="860" height="320" fill="#f8fafc" rx="8"/>
+  <text x="430" y="28" text-anchor="middle" font-size="15" font-weight="bold" fill="#0f172a">ARIES v3.0 Configurable SRAM Budget Profiles (256 KiB Physical SRAM)</text>
+
+  <!-- Legend -->
+  <rect x="180" y="45" width="14" height="12" fill="#2563eb"/><text x="200" y="55" font-size="10" fill="#334155">Code+RO+Data+BSS</text>
+  <rect x="335" y="45" width="14" height="12" fill="#f59e0b"/><text x="355" y="55" font-size="10" fill="#334155">Heap</text>
+  <rect x="415" y="45" width="14" height="12" fill="#10b981"/><text x="435" y="55" font-size="10" fill="#334155">Stack</text>
+  <rect x="495" y="45" width="14" height="12" fill="#cbd5e1"/><text x="515" y="55" font-size="10" fill="#334155">Headroom (Budget)</text>
+  <rect x="650" y="45" width="14" height="12" fill="#fca5a5"/><text x="670" y="55" font-size="10" fill="#334155">BootROM (6K)</text>
+
+  <!-- Scale: 256K = 600px (2.34375 px per KiB) -->
+  <!-- 32K Profile -->
+  <text x="25" y="95" font-size="11" font-weight="bold" fill="#0f172a">native_32k (32K)</text>
+  <rect x="175" y="80" width="75" height="22" fill="#cbd5e1" stroke="#64748b"/>
+  <rect x="175" y="80" width="40" height="22" fill="#2563eb"/>
+  <rect x="215" y="80" width="5" height="22" fill="#f59e0b"/>
+  <rect x="220" y="80" width="5" height="22" fill="#10b981"/>
+  <text x="260" y="95" font-size="10" fill="#334155">~21K used / 32K cap (2K heap, 2K stack)</text>
+
+  <!-- 64K Profile -->
+  <text x="25" y="135" font-size="11" font-weight="bold" fill="#0f172a">native_64k (64K)</text>
+  <rect x="175" y="120" width="150" height="22" fill="#cbd5e1" stroke="#64748b"/>
+  <rect x="175" y="120" width="42" height="22" fill="#2563eb"/>
+  <rect x="217" y="120" width="9" height="22" fill="#f59e0b"/>
+  <rect x="226" y="120" width="5" height="22" fill="#10b981"/>
+  <text x="335" y="135" font-size="10" fill="#334155">~24K used / 64K cap (4K heap, 2K stack)</text>
+
+  <!-- 128K Profile -->
+  <text x="25" y="175" font-size="11" font-weight="bold" fill="#0f172a">native_128k (128K)</text>
+  <rect x="175" y="160" width="300" height="22" fill="#cbd5e1" stroke="#64748b"/>
+  <rect x="175" y="160" width="44" height="22" fill="#2563eb"/>
+  <rect x="219" y="160" width="19" height="22" fill="#f59e0b"/>
+  <rect x="238" y="160" width="9" height="22" fill="#10b981"/>
+  <text x="485" y="175" font-size="10" fill="#334155">~31K used / 128K cap (8K heap, 4K stack)</text>
+
+  <!-- 256K Profile -->
+  <text x="25" y="215" font-size="11" font-weight="bold" fill="#0f172a">native_256k (250K)</text>
+  <rect x="175" y="200" width="586" height="22" fill="#cbd5e1" stroke="#64748b"/>
+  <rect x="175" y="200" width="45" height="22" fill="#2563eb"/>
+  <rect x="220" y="200" width="37" height="22" fill="#f59e0b"/>
+  <rect x="257" y="200" width="9" height="22" fill="#10b981"/>
+  <rect x="761" y="200" width="14" height="22" fill="#fca5a5" stroke="#dc2626"/>
+  <text x="275" y="240" font-size="10" fill="#334155">~39K used / 250K usable SRAM (16K heap, 4K stack, 6K BootROM reserved at 0x0023E800)</text>
+
+  <!-- RT Bench Profile -->
+  <text x="25" y="275" font-size="11" font-weight="bold" fill="#0f172a">rt_bench (APP_009)</text>
+  <rect x="175" y="260" width="586" height="22" fill="#cbd5e1" stroke="#64748b"/>
+  <rect x="175" y="260" width="46" height="22" fill="#2563eb"/>
+  <rect x="221" y="260" width="37" height="22" fill="#f59e0b"/>
+  <rect x="258" y="260" width="9" height="22" fill="#10b981"/>
+  <rect x="761" y="260" width="14" height="22" fill="#fca5a5" stroke="#dc2626"/>
+  <text x="275" y="298" font-size="10" fill="#334155">~39.7K used / 250K usable SRAM (~216K headroom)</text>
+</svg>

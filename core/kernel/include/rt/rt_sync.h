@@ -24,7 +24,8 @@ typedef enum {
     BH_RT_ERR_TIMEOUT = -3,
     BH_RT_ERR_BUSY = -4,
     BH_RT_ERR_FULL = -5,
-    BH_RT_ERR_EMPTY = -6
+    BH_RT_ERR_EMPTY = -6,
+    BH_RT_ERR_PERM = -7
 } bh_rt_status_t;
 
 typedef enum {
@@ -32,7 +33,8 @@ typedef enum {
     BH_RT_TASK_READY = 1,
     BH_RT_TASK_RUNNING = 2,
     BH_RT_TASK_BLOCKED = 3,
-    BH_RT_TASK_SUSPENDED = 4
+    BH_RT_TASK_SUSPENDED = 4,
+    BH_RT_TASK_COMPLETED = 5
 } bh_rt_task_state_t;
 
 typedef void (*bh_rt_task_fn_t)(void *arg);
@@ -45,7 +47,9 @@ typedef struct {
     uint32_t next_run_ms;
     uint32_t run_count;
     uint32_t missed_deadlines;
+    uint32_t last_exec_us;
     uint32_t max_exec_us;
+    uint64_t total_exec_us;
     uint8_t priority;
     bh_rt_task_state_t state;
     bool watchdog_enabled;
@@ -85,6 +89,7 @@ typedef struct {
     bool periodic;
     uint32_t period_ms;
     uint32_t next_expiry_ms;
+    uint32_t fire_count;
     bh_rt_timer_cb_t cb;
     void *arg;
 } bh_rt_timer_t;
@@ -103,25 +108,46 @@ typedef struct {
     uint32_t headroom_bytes;
 } bh_rt_memory_stats_t;
 
+typedef struct {
+    uint64_t hw_ticks;
+    uint64_t idle_wfi_count;
+    uint64_t busy_us;
+    uint64_t total_us;
+    uint32_t sched_dispatches;
+} bh_rt_sched_stats_t;
+
 /* Critical section (interrupt-safe, single-core RV32IM) */
 uint32_t bh_rt_irq_save(void);
 void bh_rt_irq_restore(uint32_t state);
 
-/* Monotonic RT tick (milliseconds) */
+/* Monotonic RT tick (milliseconds) and high-res time (nanoseconds) */
 uint32_t bh_rt_now_ms(void);
-void bh_rt_tick_advance(uint32_t delta_ms);
+uint64_t bh_rt_now_ns(void);
+void bh_rt_hw_tick_isr(uint32_t delta_ms);
+void bh_rt_delay_ms(uint32_t ms);
 
-/* Static trusted task composition & cooperative/periodic RT scheduler */
+/* Explicit test-only synthetic tick advancement (host unit tests only) */
+void bh_rt_test_tick_advance(uint32_t delta_ms);
+
+/*
+ * Static trusted task composition & cooperative/periodic RT scheduler.
+ * Note: Tasks are callback-based run-to-completion units scheduled by
+ * priority and round-robin fairness on hardware timer ticks (not preemptive
+ * independent thread stacks).
+ */
 void bh_rt_sched_init(void);
 int bh_rt_task_create(const char *name, bh_rt_task_fn_t entry, void *arg,
                       uint8_t priority, uint32_t period_ms, uint32_t watchdog_ms);
 void bh_rt_task_heartbeat(int task_id);
-void bh_rt_sched_run_once(void);
-void bh_rt_sched_run_iterations(uint32_t iterations);
+bh_rt_status_t bh_rt_task_wake(int task_id);
+bh_rt_status_t bh_rt_task_block(int task_id);
+bool bh_rt_sched_run_once(void);
+void bh_rt_sched_run_for_ms(uint32_t duration_ms);
+void bh_rt_sched_get_stats(bh_rt_sched_stats_t *out);
 const bh_rt_task_t *bh_rt_task_info(int task_id);
 uint32_t bh_rt_task_count(void);
 
-/* Mutexes */
+/* Mutexes (with strict ownership checking) */
 void bh_rt_mutex_init(bh_rt_mutex_t *m);
 bh_rt_status_t bh_rt_mutex_lock(bh_rt_mutex_t *m);
 bh_rt_status_t bh_rt_mutex_trylock(bh_rt_mutex_t *m);
@@ -132,28 +158,30 @@ void bh_rt_sem_init(bh_rt_sem_t *s, int32_t initial, int32_t max_count);
 bh_rt_status_t bh_rt_sem_take(bh_rt_sem_t *s);
 bh_rt_status_t bh_rt_sem_give(bh_rt_sem_t *s);
 
-/* Event notifications */
+/* Event notifications (ISR-safe) */
 void bh_rt_event_init(bh_rt_event_t *e);
 void bh_rt_event_set(bh_rt_event_t *e, uint32_t mask);
 uint32_t bh_rt_event_take(bh_rt_event_t *e, uint32_t mask);
 uint32_t bh_rt_event_peek(const bh_rt_event_t *e);
 
-/* Bounded message queues */
+/* Bounded message queues (ISR-safe) */
 bh_rt_status_t bh_rt_mqueue_init(bh_rt_mqueue_t *q, void *storage, uint16_t item_size, uint16_t capacity);
 bh_rt_status_t bh_rt_mqueue_send(bh_rt_mqueue_t *q, const void *item);
 bh_rt_status_t bh_rt_mqueue_recv(bh_rt_mqueue_t *q, void *out_item);
 
-/* Periodic timers */
+/* Periodic & one-shot software timers */
 int bh_rt_timer_start(uint32_t period_ms, bool periodic, bh_rt_timer_cb_t cb, void *arg);
 void bh_rt_timer_stop(int timer_id);
+bh_rt_status_t bh_rt_timer_restart(int timer_id, uint32_t period_ms);
+const bh_rt_timer_t *bh_rt_timer_info(int timer_id);
 void bh_rt_timers_poll(void);
 
 /* Memory accounting */
 void bh_rt_get_memory_stats(bh_rt_memory_stats_t *out);
 void bh_rt_print_memory_report(void);
 
-/* Application entry point selected at build time */
-void bh_aries_app_main(void);
+/* Application entry point selected at build time (returns 0 on PASS, nonzero on FAIL) */
+int bh_aries_app_main(void);
 
 #ifdef __cplusplus
 }
