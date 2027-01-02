@@ -1,5 +1,6 @@
 option(BH_STORAGE_ENABLE_FAT32 "Build the read-only FAT32 filesystem engine" ON)
 option(BH_STORAGE_ENABLE_FAT32_WRITE "Enable FAT32 write support (default off)" OFF)
+option(BH_STORAGE_ENABLE_FAT32_CHECK "Build the bounded FAT32 integrity checker" ON)
 option(BH_STORAGE_ENABLE_SD "Build the portable SD card protocol, adapter and virtual card" ON)
 
 set(BHARAT_STORAGE_SOURCES
@@ -23,6 +24,12 @@ if(BH_STORAGE_ENABLE_FAT32)
 else()
     set(BH_STORAGE_ENABLE_FAT32_VALUE 0)
 endif()
+if(BH_STORAGE_ENABLE_FAT32 AND BH_STORAGE_ENABLE_FAT32_CHECK)
+    list(APPEND BHARAT_STORAGE_SOURCES fs/fat32/fat32_check.c)
+    set(BH_STORAGE_ENABLE_FAT32_CHECK_VALUE 1)
+else()
+    set(BH_STORAGE_ENABLE_FAT32_CHECK_VALUE 0)
+endif()
 if(BH_STORAGE_ENABLE_FAT32 AND BH_STORAGE_ENABLE_FAT32_WRITE)
     set(BH_STORAGE_ENABLE_FAT32_WRITE_VALUE 1)
 else()
@@ -40,6 +47,7 @@ target_compile_definitions(bharat_stacks_storage PUBLIC
     BH_STORAGE_ENABLE_FAT32=${BH_STORAGE_ENABLE_FAT32_VALUE}
     BH_STORAGE_ENABLE_FAT32_WRITE=${BH_STORAGE_ENABLE_FAT32_WRITE_VALUE}
     BH_FAT32_ENABLE_WRITE=${BH_STORAGE_ENABLE_FAT32_WRITE_VALUE}
+    BH_STORAGE_ENABLE_FAT32_CHECK=${BH_STORAGE_ENABLE_FAT32_CHECK_VALUE}
     BH_STORAGE_ENABLE_SD=${BH_STORAGE_ENABLE_SD_VALUE})
 target_include_directories(bharat_stacks_storage PUBLIC ../include)
 target_include_directories(bharat_stacks_storage PRIVATE ../../kernel/include)
