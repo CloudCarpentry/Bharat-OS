@@ -4228,4 +4228,36 @@ foreach(t test_vlan test_bridge test_bridge_fuzz test_fdb_lifecycle test_packet_
     set_tests_properties(host_${t} PROPERTIES LABELS "net;bridge" WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 endforeach()
 
+# BH-NET-P0-013A: firewall engine host tests and benchmark
+set(BH_FIREWALL_SRCS
+    ${CMAKE_SOURCE_DIR}/core/lib/firewall/bh_firewall.c
+    ${CMAKE_SOURCE_DIR}/core/lib/bridge/vlan.c
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/src/packet.c
+)
+set(BH_FIREWALL_INCLUDES
+    ${CMAKE_SOURCE_DIR}/core/lib/firewall
+    ${CMAKE_SOURCE_DIR}/core/lib/bridge
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/firewall
+)
+foreach(t test_firewall_classify test_firewall_rules test_firewall_conntrack
+          test_firewall_fuzz test_firewall_lifecycle test_firewall_oracle
+          test_virtual_appliance)
+    add_executable(${t}
+        ${CMAKE_SOURCE_DIR}/quality/tests/host/firewall/${t}.c
+        ${BH_FIREWALL_SRCS}
+    )
+    target_include_directories(${t} PRIVATE ${BH_FIREWALL_INCLUDES})
+    target_compile_options(${t} PRIVATE -UNDEBUG -Wall -Wextra)
+    add_test(NAME host_${t} COMMAND ${t})
+    set_tests_properties(host_${t} PROPERTIES LABELS "net;firewall" WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+endforeach()
+
+add_executable(bench_firewall
+    ${CMAKE_SOURCE_DIR}/quality/tests/host/firewall/bench_firewall.c
+    ${BH_FIREWALL_SRCS}
+)
+target_include_directories(bench_firewall PRIVATE ${BH_FIREWALL_INCLUDES})
+target_compile_options(bench_firewall PRIVATE -Wall -Wextra)
+
 # ASan/UBSan handled by preset; ensure -fsanitize not duplicated here.
