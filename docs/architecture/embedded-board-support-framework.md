@@ -83,9 +83,13 @@ Embedded boards are partitioned into four distinct hardware classes. Each class 
 | Hardware Class | Architecture | Privilege Model | Memory Protection | Vector Alignment | Reference Board |
 |---|---|---|---|---|---|
 | **`cortex_m`** | `armv7e-m` | Thread / Handler Mode | PMSAv7 / PMSAv8 MPU | 4-byte (word) | `stm32f407_discovery` |
-| **`riscv32_mcu`** | `rv32-mcu` | Machine / User (M/U-mode)| RISC-V PMP (NAPOT/TOR) | 4-byte (word) | `hifive1_rev_b` |
+| **`riscv32_mcu`** | `rv32-mcu` | Machine / User (M/U-mode)| RISC-V PMP (NAPOT/TOR) or `NONE` (Trusted RT) | 4-byte (word) | `hifive1_rev_b`, `aries_v3` |
 | **`arm32_mmu_lite`** | `armv7-a` | PL1 SVC / PL0 User | Static/Eager VMSAv7 Pages | 32-byte (`VBAR`) | `qemu_virt_arm32` |
 | **`riscv32_sv32`** | `rv32-sv32` | Supervisor / User | Sv32 2-level paging | 4-byte (`stvec`) | `rv32_virt` |
+
+![Indigenous RISC-V platform composition](../../docs/assets/architecture/indigenous-riscv-platforms.svg)
+
+For SRAM-resident MCUs without memory-mapped Flash XIP (such as **C-DAC ARIES v3.0 / THEJAS32**), `boot.execution_model: sram_resident` selects `riscv32_mcu_sram.ld.in`, excludes `bootrom_reserved` memory at link time, and declares external SPI flash under `storage.spi_flash`.
 
 ---
 
