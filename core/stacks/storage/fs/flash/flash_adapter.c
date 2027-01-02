@@ -1,5 +1,4 @@
 #include "bharat/stacks/storage/fs/flash.h"
-#include <string.h>
 
 flash_result_t flash_dev_init(flash_dev_t *dev, void *ctx, const flash_ops_t *ops) {
     if (!dev || !ops || !ops->read || !ops->program || !ops->erase || !ops->sync || !ops->geometry) {

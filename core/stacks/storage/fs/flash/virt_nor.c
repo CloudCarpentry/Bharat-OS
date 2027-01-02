@@ -1,5 +1,5 @@
 #include "bharat/stacks/storage/fs/virt_nor.h"
-#include <string.h>
+#include "lib/base/string.h"
 
 #if defined(__STDC_HOSTED__) && __STDC_HOSTED__
 #include <stdlib.h>
