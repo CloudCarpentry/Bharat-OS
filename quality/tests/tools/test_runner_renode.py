@@ -59,7 +59,8 @@ def test_build_resc_script_cortex_a53(tmp_path):
     assert "sysbus LoadELF" in content
     assert "emulation CreateServerSocketTerminal 12345" in content
     assert "connector Connect sysbus.uart0 guest_uart_term" in content
-    assert "start" in content
+    # start is deferred until after the TCP UART socket connects
+    assert "\nstart\n" not in content
 
 
 def test_build_resc_script_stm32f4(tmp_path):
