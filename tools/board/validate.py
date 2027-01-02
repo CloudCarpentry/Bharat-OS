@@ -49,6 +49,7 @@ RENODE_PLATFORMS = {
     "stm32f4_discovery": "platforms/boards/stm32f4_discovery.repl",
     "hifive1_rev_b": "platforms/cpus/sifive-fe310.repl",
     "rv32_virt": "platforms/cpus/riscv_virt.repl",
+    "aries_v3": "delivery/targets/renode/aries_v3.repl",
     "qemu_virt_arm32": None,
 }
 
@@ -82,7 +83,7 @@ class BoardValidator:
                 self.results.append(("CPU and compiler ABI compatible", False, f"arch armv7e-m requires Cortex-M CPU, got {cpu}"))
                 return False
         elif arch == "rv32-mcu":
-            if not (cpu.startswith("sifive") or cpu.startswith("rv32") or cpu.startswith("qingke")):
+            if not (cpu.startswith("sifive") or cpu.startswith("rv32") or cpu.startswith("qingke") or cpu.startswith("vega")):
                 self.results.append(("CPU and compiler ABI compatible", False, f"arch rv32-mcu unexpected CPU {cpu}"))
                 return False
         elif arch == "armv7-a":
@@ -94,7 +95,26 @@ class BoardValidator:
         return True
 
     def check_flash_layout(self) -> bool:
-        """Validate executable flash layout and entry location."""
+        """Validate executable flash or SRAM-resident load layout and reserved regions."""
+        if self.manifest.boot.execution_model == "sram_resident":
+            ram = self.manifest.get_ram_region()
+            if not ram or not ram.executable:
+                self.results.append(("Flash layout validated", False, "sram_resident boot requires an executable RAM/SRAM region"))
+                return False
+            if ram.length < 16 * 1024:
+                self.results.append(("Flash layout validated", False, f"Executable SRAM capacity ({ram.length} bytes) is too small"))
+                return False
+            # Ensure reserved regions (e.g. bootrom_reserved) are non-executable, non-writable, and do not overlap usable SRAM
+            for res in self.manifest.get_reserved_regions():
+                if res.executable or res.writable:
+                    self.results.append(("Flash layout validated", False, f"Reserved region '{res.name}' must be non-executable and non-writable"))
+                    return False
+                if max(ram.origin, res.origin) < min(ram.end, res.end):
+                    self.results.append(("Flash layout validated", False, f"Reserved region '{res.name}' overlaps usable '{ram.name}'"))
+                    return False
+            self.results.append(("Flash layout validated", True, f"sram_resident ({ram.name}): 0x{ram.origin:08X}..0x{ram.end:08X} ({ram.length // 1024}K)"))
+            return True
+
         flash = self.manifest.get_flash_region()
         if not flash:
             self.results.append(("Flash layout validated", False, "No executable flash region found in manifest"))

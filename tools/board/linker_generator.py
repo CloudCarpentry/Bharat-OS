@@ -22,8 +22,10 @@ from jinja2 import Environment, FileSystemLoader
 from tools.board.manifest import BoardManifest, load_board_manifest
 
 
-def resolve_template_name(arch: str) -> str:
+def resolve_template_name(arch: str, execution_model: str = "flash_xip") -> str:
     """Map board architecture to the canonical linker template."""
+    if arch == "rv32-mcu" and execution_model == "sram_resident":
+        return "riscv32_mcu_sram.ld.in"
     arch_map = {
         "armv7e-m": "cortex_m.ld.in",
         "rv32-mcu": "riscv32_mcu.ld.in",
@@ -49,7 +51,7 @@ def generate_linker_script(
     if templates_dir is None:
         templates_dir = repo_root / "delivery" / "linker" / "templates"
 
-    template_filename = resolve_template_name(manifest.architecture)
+    template_filename = resolve_template_name(manifest.architecture, manifest.boot.execution_model)
     env = Environment(loader=FileSystemLoader(str(templates_dir)), trim_blocks=True, lstrip_blocks=True)
     template = env.get_template(template_filename)
 
@@ -68,6 +70,7 @@ def generate_linker_script(
         "flash_length": f"{flash_reg.length // 1024}K" if flash_reg else "0K",
         "ram_origin": f"0x{ram_reg.origin:08X}" if ram_reg else "0x00000000",
         "ram_length": f"{ram_reg.length // 1024}K" if ram_reg else "0K",
+        "reserved_regions": manifest.get_reserved_regions(),
     }
 
     rendered = template.render(context)

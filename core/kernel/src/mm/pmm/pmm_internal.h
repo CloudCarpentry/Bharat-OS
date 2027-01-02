@@ -34,12 +34,21 @@
 
 #define KPRINT(s) console_write_raw(s, string_length(s))
 
+#if defined(BHARAT_COMPACT_RT_PROFILE)
+#define MAX_ORDER 8
+#define MAX_NUMA_NODES 1
+#define PMM_ORDER_INSIDE_BLOCK (-1) /* a free page behind the first one of its block */
+#define PMM_RECLAIM_BATCH 4U
+#define PMM_LOW_WATERMARK_PAGES 8U
+#define MAX_PMM_BOOT_RESERVATIONS 4
+#else
 #define MAX_ORDER 12
 #define MAX_NUMA_NODES 4
 #define PMM_ORDER_INSIDE_BLOCK (-1) /* a free page behind the first one of its block */
 #define PMM_RECLAIM_BATCH 32U
 #define PMM_LOW_WATERMARK_PAGES 128U
 #define MAX_PMM_BOOT_RESERVATIONS 16
+#endif
 
 typedef struct {
     phys_addr_t start;

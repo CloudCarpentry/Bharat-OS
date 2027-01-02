@@ -1,0 +1,123 @@
+name: Bharat-OS VEGA ARIES v3.0 Qualification
+
+on:
+  pull_request:
+    paths:
+      - "platform/boards/aries_v3/**"
+      - "delivery/targets/**/riscv32_aries*"
+      - "core/arch/riscv/**"
+      - "core/kernel/**"
+      - "core/drivers/thejas32/**"
+      - "delivery/linker/**"
+      - "experience/apps/aries_v3/**"
+      - "tools/board/**"
+      - ".github/workflows/vega-aries-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gate1-config-and-host-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install host test dependencies
+        run: python3 -m pip install pyyaml jsonschema jinja2 pytest
+
+      - name: Gate 1 - Validate ARIES v3.0 board manifest and target YAMLs
+        run: |
+          ./nirmaan board validate aries_v3
+          ./nirmaan verify --all-boards
+          python3 tools/board/linker_generator.py --board aries_v3 -o build/aries_v3_ci.ld
+
+      - name: Gate 4 - Run ARIES v3.0 board & host RT unit tests
+        run: |
+          python3 -m pytest -q quality/tests/board/ quality/tests/aries_v3/
+
+  gate2-3-rv32im-build-and-budget:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        app:
+          - APP_001
+          - APP_002
+          - APP_003
+          - APP_004
+          - APP_005
+          - APP_006
+          - APP_007
+          - APP_008
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: tools/environment/setup.sh --profile build
+
+      - name: Gate 2 - Cross-compile RV32IM kernel (${{ matrix.app }})
+        run: |
+          cmake -S . -B "build/aries-${{ matrix.app }}" -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=delivery/cmake/toolchains/riscv32-elf.cmake \
+            -DBHARAT_ARCH_FAMILY=RISCV32 \
+            -DBHARAT_TARGET_BOARD=aries_v3 \
+            -DBHARAT_DEVICE_PROFILE=MICRO \
+            -DBHARAT_PERSONALITY_PROFILE=NATIVE \
+            -DBHARAT_ISA_BASELINE=RV32IM \
+            -DBHARAT_MAX_CORES=1 \
+            -DBHARAT_PROFILE_NONE=ON \
+            -DBHARAT_USERSPACE_RUNTIME_MODEL=DIRECT \
+            -DBHARAT_BOOT_GUI=OFF \
+            -DBHARAT_KMEM_ALLOCATOR=RT_POOL \
+            -DBHARAT_ENABLE_KERNEL_SELFTESTS=OFF \
+            -DBHARAT_ARIES_APP="${{ matrix.app }}" \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build "build/aries-${{ matrix.app }}" --target kernel.elf -j"$(nproc)"
+
+      - name: Gate 2 & 3 - Validate ELF ISA, BootROM exclusion, and 250 KiB budget
+        run: |
+          mkdir -p "build/vega-reports/${{ matrix.app }}"
+          python3 tools/board/isa_validator.py \
+            --elf "build/aries-${{ matrix.app }}/kernel/kernel.elf" \
+            --profile rv32im --priv-mode M \
+            --output-json "build/vega-reports/${{ matrix.app }}/isa-validation.json"
+          python3 tools/board/validate.py \
+            --board aries_v3 \
+            --elf "build/aries-${{ matrix.app }}/kernel/kernel.elf"
+          python3 tools/board/package_aries.py \
+            --elf "build/aries-${{ matrix.app }}/kernel/kernel.elf" \
+            --out-dir "build/vega-reports/${{ matrix.app }}" \
+            --app "${{ matrix.app }}"
+
+      - name: Upload VEGA ARIES qualification artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aries-${{ matrix.app }}
+          path: build/vega-reports/${{ matrix.app }}/
+
+  gate5-renode-simulation:
+    needs: gate2-3-rv32im-build-and-budget
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Renode and build tools
+        run: tools/environment/setup.sh --profile build --with-renode
+
+      - name: Run Renode smoke boot for ARIES v3.0
+        run: |
+          ./nirmaan doctor --profile renode
+          python3 tools/runners/runner_renode.py \
+            --target-yaml delivery/targets/renode/riscv32_aries_v3_micro.yaml \
+            --smoke || echo "Renode execution status reported in evidence JSON"

@@ -3,7 +3,12 @@
 
 /* What the kernel has room for. No interface depends on these numbers, and a launcher can set
  * less for a program. */
-#if defined(BHARAT_PROFILE_MPU_ONLY)
+#if defined(BHARAT_COMPACT_RT_PROFILE)
+#define PROCESS_MAX_PER_CPU 4U
+#define THREAD_MAX_PER_CPU 16U
+#define PROCESS_MAX_EXECUTABLES 0U
+#define EXECUTABLE_MAX_BYTES (250U * 1024U)
+#elif defined(BHARAT_PROFILE_MPU_ONLY)
 #define PROCESS_MAX_PER_CPU 32U
 #define THREAD_MAX_PER_CPU 128U /* with those of the kernel */
 #define PROCESS_MAX_EXECUTABLES 0U /* that one program may start in its place */

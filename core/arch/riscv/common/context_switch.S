@@ -101,6 +101,7 @@ riscv_thread_entry_stub:
 
 
 
+#if defined(__riscv_flen)
 .global riscv_fp_state_save
 .type riscv_fp_state_save, @function
 # a0 = arch_ext_state_t*
@@ -182,3 +183,4 @@ riscv_fp_state_restore:
     lw t0, 272(a0)
     csrw fcsr, t0
     ret
+#endif /* __riscv_flen */

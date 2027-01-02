@@ -75,7 +75,8 @@ enum {
  * userland. */
 #ifndef BHARAT_IPC_ENDPOINT_PAYLOAD_MAX
 #if defined(Profile_RTOS) ||                                                   \
-    (defined(BHARAT_PROFILE_RTOS) && BHARAT_PROFILE_RTOS)
+    (defined(BHARAT_PROFILE_RTOS) && BHARAT_PROFILE_RTOS) ||                   \
+    (defined(BHARAT_COMPACT_RT_PROFILE) && BHARAT_COMPACT_RT_PROFILE)
 #define BHARAT_IPC_ENDPOINT_PAYLOAD_MAX 64U
 #elif defined(FEATURE_NUMA_AWARE)
 #define BHARAT_IPC_ENDPOINT_PAYLOAD_MAX 256U

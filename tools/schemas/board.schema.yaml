@@ -35,6 +35,18 @@ properties:
     type: string
     enum: [soft, softfp, hard]
 
+  isa:
+    type: string
+
+  isa_extensions:
+    type: array
+    items:
+      type: string
+
+  clock_hz:
+    type: integer
+    minimum: 1
+
   memory:
     type: object
     additionalProperties:
@@ -56,6 +68,33 @@ properties:
         writable:
           type: boolean
         type:
+          type: string
+
+  storage:
+    type: object
+    additionalProperties:
+      type: object
+      required:
+        - type
+        - capacity
+      properties:
+        type:
+          type: string
+        bus:
+          type: string
+        capacity:
+          oneOf:
+            - type: integer
+            - type: string
+        memory_mapped:
+          type: boolean
+        xip:
+          type: boolean
+        boot_load_limit:
+          oneOf:
+            - type: integer
+            - type: string
+        description:
           type: string
 
   mmio:
@@ -124,6 +163,11 @@ properties:
         type: string
       vector_alignment:
         type: integer
+      protocol:
+        type: string
+      execution_model:
+        type: string
+        enum: [flash_xip, sram_resident]
 
   devices:
     type: object
@@ -142,6 +186,10 @@ properties:
         oneOf:
           - type: integer
           - type: string
+
+  peripherals:
+    type: object
+    additionalProperties: true
 
   image_layouts:
     description: >-

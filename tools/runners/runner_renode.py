@@ -246,19 +246,21 @@ def build_resc_script(
         f"machine LoadPlatformDescription {platform_desc}",
     ]
 
+    is_mcu = ("stm32" in machine) or ("aries_v3" in machine) or ("thejas32" in machine)
+
     # Load init_module binary into RAM at 0x48000000 if present
-    if init_path_str and "stm32" not in machine:
+    if init_path_str and not is_mcu:
         lines.append(f"sysbus LoadBinary @{init_path_str} 0x48000000")
 
     # If DTB is required or auto-generated, load binary at standard RAM offset 0x40000000
-    if dtb_path_str and "stm32" not in machine:
+    if dtb_path_str and not is_mcu:
         lines.append(f"sysbus LoadBinary @{dtb_path_str} 0x40000000")
 
     # Load ELF
     lines.append(f"sysbus LoadELF @{boot_artifact_str}")
 
     # Pass DTB register if needed (x0 / r2 = 0x40000000)
-    if dtb_path_str and "stm32" not in machine:
+    if dtb_path_str and not is_mcu:
         lines.append("cpu SetRegister 0 0x40000000")
 
     # Create headless TCP server socket terminal and connect to target UART

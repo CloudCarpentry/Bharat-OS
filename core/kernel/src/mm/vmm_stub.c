@@ -244,3 +244,27 @@ int tlb_invalidate_all(vm_aspace_t *as, uintptr_t va, size_t len, tlb_inv_kind_t
     (void)as; (void)va; (void)len; (void)kind;
     return K_OK;
 }
+
+#if defined(BHARAT_PROFILE_NONE)
+#include "mm/mem_account.h"
+kstatus_t aspace_set_account(address_space_t *aspace, mem_account_t *account) {
+    (void)aspace; (void)account;
+    return K_OK;
+}
+kstatus_t demand_copy_memory(address_space_t *to, address_space_t *from, demand_copy_t how) {
+    (void)to; (void)from; (void)how;
+    return K_ERR_UNSUPPORTED;
+}
+kstatus_t demand_region_fill(address_space_t *aspace, vm_region_t *region, uintptr_t address, uint32_t access) {
+    (void)aspace; (void)region; (void)address; (void)access;
+    return K_ERR_UNSUPPORTED;
+}
+uint64_t aspace_get_active_mask(address_space_t *aspace) {
+    (void)aspace;
+    return 1ULL;
+}
+kstatus_t aspace_find_free_from(address_space_t *aspace, uintptr_t start, size_t length, uintptr_t *out_base) {
+    (void)aspace; (void)start; (void)length; (void)out_base;
+    return K_ERR_UNSUPPORTED;
+}
+#endif

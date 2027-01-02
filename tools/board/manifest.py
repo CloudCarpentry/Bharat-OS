@@ -120,6 +120,8 @@ class BootConfig:
     entry: str
     vector_location: str
     vector_alignment: int = 4
+    protocol: Optional[str] = None
+    execution_model: str = "flash_xip"
 
 
 @dataclass
@@ -143,6 +145,8 @@ class BoardManifest:
     protection: ProtectionConfig
     boot: BootConfig
     devices: DeviceConfig
+    isa: Optional[str] = None
+    clock_hz: Optional[int] = None
     image_layouts: Dict[str, ImageLayout] = field(default_factory=dict)
     raw_data: Dict[str, Any] = field(default_factory=dict)
     manifest_path: Optional[Path] = None
@@ -169,6 +173,9 @@ class BoardManifest:
             if candidate in self.memory:
                 return self.memory[candidate]
         return self.find_writable_region()
+
+    def get_reserved_regions(self) -> List[MemoryRegion]:
+        return [reg for reg in self.memory.values() if reg.type == "reserved"]
 
 
 def load_board_manifest(path_or_name: str | Path, repo_root: Optional[Path] = None) -> BoardManifest:
@@ -235,6 +242,8 @@ def load_board_manifest(path_or_name: str | Path, repo_root: Optional[Path] = No
         entry=b_data["entry"],
         vector_location=b_data["vector_location"],
         vector_alignment=b_data.get("vector_alignment", 4),
+        protocol=b_data.get("protocol"),
+        execution_model=b_data.get("execution_model", "flash_xip"),
     )
 
     d_data = data["devices"]
@@ -278,6 +287,8 @@ def load_board_manifest(path_or_name: str | Path, repo_root: Optional[Path] = No
         protection=protection,
         boot=boot,
         devices=devices,
+        isa=data.get("isa"),
+        clock_hz=data.get("clock_hz"),
         image_layouts=image_layouts,
         raw_data=data,
         manifest_path=path,

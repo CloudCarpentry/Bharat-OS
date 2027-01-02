@@ -1,0 +1,118 @@
+board: aries_v3
+soc: thejas32
+architecture: rv32-mcu
+cpu: vega-et1031
+fpu_abi: soft
+isa: rv32im_zicsr
+isa_extensions:
+  - I
+  - M
+  - Zicsr
+clock_hz: 100000000
+
+memory:
+  sram:
+    origin: 0x00200000
+    length: 250K
+    executable: true
+    writable: true
+    type: sram
+  bootrom_reserved:
+    origin: 0x0023E800
+    length: 6K
+    executable: false
+    writable: false
+    type: reserved
+
+storage:
+  spi_flash:
+    type: spi_nor
+    bus: spi0
+    capacity: 2M
+    memory_mapped: false
+    xip: false
+    boot_load_limit: 250K
+    description: "External 2 MiB SPI NOR flash (non-XIP; BootROM loads up to 250 KiB into SRAM)"
+
+mmio:
+  - name: uart0
+    origin: 0x10000100
+    length: 0x100
+    description: "THEJAS32 UART0 (Primary Boot/Debug Console)"
+  - name: uart1
+    origin: 0x10000200
+    length: 0x100
+    description: "THEJAS32 UART1"
+  - name: uart2
+    origin: 0x10000300
+    length: 0x100
+    description: "THEJAS32 UART2"
+  - name: spi0
+    origin: 0x10000600
+    length: 0x100
+    description: "THEJAS32 SPI0 (External 2 MiB SPI NOR Flash)"
+  - name: spi1
+    origin: 0x10000700
+    length: 0x100
+    description: "THEJAS32 SPI1 (General Purpose / Display)"
+  - name: i2c0
+    origin: 0x10000800
+    length: 0x100
+    description: "THEJAS32 I2C0"
+  - name: i2c1
+    origin: 0x10000900
+    length: 0x100
+    description: "THEJAS32 I2C1"
+  - name: timer0
+    origin: 0x10000A00
+    length: 0x100
+    description: "THEJAS32 Timer0/1/2 block"
+  - name: gpio0
+    origin: 0x10080000
+    length: 0x40000
+    description: "THEJAS32 GPIO0 (Pins 0..15, address-masked data window)"
+  - name: gpio1
+    origin: 0x10180000
+    length: 0x40000
+    description: "THEJAS32 GPIO1 (Pins 16..31, address-masked data window)"
+  - name: pwm
+    origin: 0x10400000
+    length: 0x1000
+    description: "THEJAS32 8-channel PWM Controller"
+  - name: plic
+    origin: 0x20010000
+    length: 0x10000
+    description: "THEJAS32 Platform-Level Interrupt Controller"
+
+runtime:
+  kernel_stack: 4K
+  application_stack: 2K
+  heap: 16K
+  mode: minimal
+
+protection:
+  model: NONE
+
+boot:
+  entry: _start
+  vector_location: sram
+  vector_alignment: 4
+  protocol: spi_flash_to_sram
+  execution_model: sram_resident
+
+devices:
+  console: uart0
+  timer: thejas32_timer
+  interrupt_controller: thejas32_plic
+  uart_base: 0x10000100
+
+peripherals:
+  uart_count: 3
+  gpio_count: 32
+  pwm_channels: 8
+  timer_count: 3
+  spi_count: 2
+  i2c_count: 2
+  adc_integrated: false
+  can_integrated: false
+  ethernet_integrated: false

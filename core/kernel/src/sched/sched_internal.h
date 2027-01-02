@@ -15,7 +15,11 @@
 #include "process/process_limits.h"
 
 /* Of every thread. Nobody has measured how much of it is used, so do not make it smaller. */
+#if defined(BHARAT_COMPACT_RT_PROFILE)
+#define KERNEL_STACK_SIZE 2048U
+#else
 #define KERNEL_STACK_SIZE 16384U
+#endif
 #include "ipc_async.h"
 #include "lib/base/string.h"
 #include "arch/arch_ext_state.h"

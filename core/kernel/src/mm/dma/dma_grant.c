@@ -5,7 +5,11 @@
 #include "mm/iommu.h"
 #include "lib/base/string.h"
 
+#if defined(BHARAT_COMPACT_RT_PROFILE)
+#define MAX_DMA_GRANTS 4
+#else
 #define MAX_DMA_GRANTS 256
+#endif
 
 typedef struct {
     bh_dma_grant_create_args_t args;

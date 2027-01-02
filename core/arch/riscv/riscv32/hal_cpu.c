@@ -165,8 +165,13 @@ void hal_init(void) {
 }
 
 void hal_tlb_flush(unsigned long long vaddr) {
+#if defined(BHARAT_ENABLE_MMU) && BHARAT_ENABLE_MMU
   uintptr_t va = (uintptr_t)vaddr;
   __asm__ volatile("sfence.vma %0, x0" ::"r"(va) : "memory");
+#else
+  (void)vaddr;
+  __asm__ volatile("fence rw, rw" ::: "memory");
+#endif
 }
 
 #define SCHED_MAX_THREADS 64U
@@ -179,6 +184,12 @@ typedef struct {
 static pmc_state_t g_pmc_state[SCHED_MAX_THREADS] = {0};
 
 int ai_sched_arch_sample_pmc(uint32_t thread_id, ai_pmc_sample_t *out_sample) {
+#if defined(BHARAT_ISA_BASELINE_RV32IM)
+  (void)thread_id;
+  (void)out_sample;
+  (void)g_pmc_state;
+  return -1;
+#else
   if (!out_sample || thread_id >= SCHED_MAX_THREADS) return -1;
   uint32_t cycles = 0, instr = 0;
   __asm__ volatile("rdcycle %0" : "=r"(cycles));
@@ -189,6 +200,7 @@ int ai_sched_arch_sample_pmc(uint32_t thread_id, ai_pmc_sample_t *out_sample) {
   g_pmc_state[thread_id].last_cycles = cycles;
   g_pmc_state[thread_id].last_instr = instr;
   return 0;
+#endif
 }
 
 void hal_cpu_write_back_code(const void *start, size_t size) {
@@ -199,7 +211,11 @@ void hal_cpu_write_back_code(const void *start, size_t size) {
 void hal_cpu_publish_code(bool in_use) {
   /* fence.i, which acts on this hart only. The others run it in set_root or when they
    * program an executable region. */
+#if defined(BHARAT_ISA_BASELINE_RV32IM)
+  __asm__ volatile("fence rw, rw" ::: "memory");
+#else
   __asm__ volatile("fence rw, rw\n .word 0x0000100f" ::: "memory");
+#endif
 #if !defined(BHARAT_RISCV_PRIV_MODE_M)
   if (in_use) {
     /* If the firmware cannot do this, neither can it flush the other TLBs. The caller does that

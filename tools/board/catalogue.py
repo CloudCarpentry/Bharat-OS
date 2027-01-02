@@ -75,6 +75,7 @@ DISPLAY_NAMES = {
     "mps3-an536": "Arm MPS3-AN536 (Cortex-R52 MPU)",
     "stm32f407_discovery": "STMicroelectronics STM32F407 Discovery (Cortex-M4)",
     "hifive1_rev_b": "SiFive HiFive1 Rev B (FE310-G002 RV32)",
+    "aries_v3": "C-DAC ARIES v3.0 (THEJAS32 VEGA ET1031 RV32IM)",
     "renode-cortex-a53": "Renode ARM64 Cortex-A53 ECU Platform",
 }
 
@@ -102,6 +103,11 @@ def _parse_memory_to_bytes(val: Any) -> Optional[int]:
 
 def _infer_controllers_from_manifest(manifest: BoardManifest) -> Dict[str, Any]:
     mmio_desc = " ".join(f"{m.name} {m.description}" for m in manifest.mmio).lower()
+    storage = []
+    if manifest.get_flash_region() and manifest.boot.execution_model != "sram_resident":
+        storage.append("flash")
+    if isinstance(manifest.raw_data.get("storage"), dict):
+        storage.extend(manifest.raw_data["storage"].keys())
     return {
         "uart": [manifest.devices.console] if manifest.devices.console else [],
         "gpio": ["gpio"] if "gpio" in mmio_desc else [],
@@ -111,7 +117,7 @@ def _infer_controllers_from_manifest(manifest: BoardManifest) -> Dict[str, Any]:
         "interrupt_controller": manifest.devices.interrupt_controller,
         "can": ["can"] if re.search(r"\bcan\d*\b", mmio_desc) else [],
         "networking": [],
-        "storage": ["flash"] if manifest.get_flash_region() else [],
+        "storage": storage,
         "display": [],
         "input": [],
         "watchdog": ["wdt"] if "wdt" in mmio_desc or "watchdog" in mmio_desc else [],

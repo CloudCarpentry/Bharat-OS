@@ -84,6 +84,10 @@
 #cmakedefine BHARAT_PROFILE_MMU_FULL 1
 #cmakedefine BHARAT_PROFILE_MMU_LITE 1
 #cmakedefine BHARAT_PROFILE_MPU_ONLY 1
+#cmakedefine BHARAT_PROFILE_NONE 1
+#cmakedefine BHARAT_PROFILE_MICRO 1
+#cmakedefine BHARAT_TRUSTED_RT_MODE 1
+#cmakedefine BHARAT_COMPACT_RT_PROFILE 1
 
 /* Memory Capabilities */
 #cmakedefine BHARAT_ENABLE_MMU 1
