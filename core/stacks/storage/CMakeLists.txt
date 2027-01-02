@@ -1,6 +1,7 @@
 option(BH_STORAGE_ENABLE_FAT32 "Build the read-only FAT32 filesystem engine" ON)
 option(BH_STORAGE_ENABLE_FAT32_WRITE "Enable FAT32 write support (default off)" OFF)
 option(BH_STORAGE_ENABLE_SD "Build the portable SD card protocol, adapter and virtual card" ON)
+option(BH_STORAGE_ENABLE_FLASH "Build the generic flash storage adapter and virtual NOR backend" ON)
 
 set(BHARAT_STORAGE_SOURCES
     block/block.c
@@ -9,6 +10,8 @@ set(BHARAT_STORAGE_SOURCES
     partition/partition.c
     volume/volume.c
     fs/adapter.c
+    fs/flash/flash_adapter.c
+    fs/flash/virt_nor.c
     fs/ramfs/ramfs.c
     fs/blob/blob_backend.c
     persistent/health.c
@@ -34,13 +37,19 @@ if(BH_STORAGE_ENABLE_SD)
 else()
     set(BH_STORAGE_ENABLE_SD_VALUE 0)
 endif()
+if(BH_STORAGE_ENABLE_FLASH)
+    set(BH_STORAGE_ENABLE_FLASH_VALUE 1)
+else()
+    set(BH_STORAGE_ENABLE_FLASH_VALUE 0)
+endif()
 
 add_library(bharat_stacks_storage STATIC ${BHARAT_STORAGE_SOURCES})
 target_compile_definitions(bharat_stacks_storage PUBLIC
     BH_STORAGE_ENABLE_FAT32=${BH_STORAGE_ENABLE_FAT32_VALUE}
     BH_STORAGE_ENABLE_FAT32_WRITE=${BH_STORAGE_ENABLE_FAT32_WRITE_VALUE}
     BH_FAT32_ENABLE_WRITE=${BH_STORAGE_ENABLE_FAT32_WRITE_VALUE}
-    BH_STORAGE_ENABLE_SD=${BH_STORAGE_ENABLE_SD_VALUE})
+    BH_STORAGE_ENABLE_SD=${BH_STORAGE_ENABLE_SD_VALUE}
+    BH_STORAGE_ENABLE_FLASH=${BH_STORAGE_ENABLE_FLASH_VALUE})
 target_include_directories(bharat_stacks_storage PUBLIC ../include)
 target_include_directories(bharat_stacks_storage PRIVATE ../../kernel/include)
 target_include_directories(bharat_stacks_storage PRIVATE ${CMAKE_SOURCE_DIR}/interface/include)
